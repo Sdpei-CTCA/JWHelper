@@ -2,16 +2,17 @@
   <img src="assets/images/logo.png" alt="Logo" width="120" height="120" style="border-radius: 25%;">
   <h1>教务小助手</h1>
 </div>
-基于 Flutter 开发的山东体育学院教务系统数据查看APP，提供课表（支持自定义编辑与调课）、考试、成绩、学业进度查询，以及智慧考勤签到、通知公告中心、教学评价辅助、离线缓存和多端运行能力。
-
-
-## 项目概览
-
-- 项目名称：JWHelper
-- 当前版本：1.5.0
-- 技术栈：Flutter + Provider + Dio + SharedPreferences + WorkManager（后台轮询）
-- 支持平台：Android、iOS、Windows、macOS、Linux
-- 主要定位：个人教务信息查询与轻量辅助操作
+<div align="center">基于 Flutter 开发的山东体育学院教务系统数据查看APP，提供课表（支持自定义编辑与调课）、考试、成绩、学业进度查询，以及智慧考勤签到、通知公告中心、教学评价辅助、离线缓存和多端运行能力。</div>
+<div align="center">
+  <p>
+    <a href="https://github.com/Sdpei-CTCA/JWHelper/releases"><img src="https://img.shields.io/badge/version-1.5.1-blue" alt="Version"></a>
+    <a href="https://github.com/Sdpei-CTCA/JWHelper/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
+    <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.32.0%2B-02569B?logo=flutter&logoColor=white" alt="Flutter"></a>
+    <a href="https://dart.dev"><img src="https://img.shields.io/badge/Dart-%3E%3D3.12.0-0175C2?logo=dart&logoColor=white" alt="Dart"></a>
+    <img src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-lightgrey?logo=android&logoColor=white" alt="Platforms">
+    <a href="https://github.com/Sdpei-CTCA/JWHelper/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs Welcome"></a>
+  </p>
+</div>
 
 ## 功能特性
 

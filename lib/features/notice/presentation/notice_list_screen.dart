@@ -8,10 +8,12 @@ import 'package:JWHelper/features/notice/data/notice_source.dart';
 import 'package:JWHelper/features/notice/data/pubinfo_notice_source.dart';
 import 'package:JWHelper/features/notice/domain/notice_item.dart';
 import 'package:JWHelper/features/notice/presentation/notice_detail_screen.dart';
+import 'package:JWHelper/features/notice/presentation/notice_entry_style.dart';
 import 'package:JWHelper/features/notice/presentation/notice_format.dart';
 import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
 import 'package:JWHelper/features/notice/presentation/notice_settings_sheet.dart';
 import 'package:JWHelper/features/notice/presentation/notice_web_screen.dart';
+import 'package:JWHelper/features/notice/presentation/school_calendar_list_screen.dart';
 
 /// 通知公告列表。
 ///
@@ -118,6 +120,14 @@ class _NoticeListScreenState extends State<NoticeListScreen> {
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Center(
+              child: _CalendarEntryButton(
+                onTap: () => SchoolCalendarListScreen.open(context),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: '全部已读',
             icon: const Icon(Icons.done_all),
@@ -475,6 +485,65 @@ class _StaleBanner extends StatelessWidget {
           ),
           TextButton(onPressed: onRetry, child: const Text('重试')),
         ],
+      ),
+    );
+  }
+}
+
+/// 公告页标题栏的「校历」胶囊按钮，与首页「公告」入口胶囊保持一致视觉风格。
+class _CalendarEntryButton extends StatelessWidget {
+  const _CalendarEntryButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fill =
+        context.watch<NoticeEntryStyleProvider?>()?.fill ?? NoticeEntryFill.tint;
+    final solid = fill == NoticeEntryFill.solid;
+    final foreground = solid ? scheme.onPrimary : scheme.primary;
+
+    return Tooltip(
+      message: '校历',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(9, 5, 11, 5),
+            decoration: BoxDecoration(
+              color: solid
+                  ? scheme.primary
+                  : scheme.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: scheme.primary.withValues(alpha: solid ? 0 : 0.28),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.calendar_month_outlined,
+                  size: 16,
+                  color: foreground,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  '校历',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: foreground,
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

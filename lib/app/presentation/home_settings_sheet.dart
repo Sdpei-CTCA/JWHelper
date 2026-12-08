@@ -51,8 +51,9 @@ Future<bool> ensureNotificationPermission(
 
 /// 首页「设置与关于」底部弹窗。
 ///
-/// 独立为 [StatefulWidget] 后，版本号、课前提醒开关、桌面小组件权限等异步查询
-/// 在 [initState] 仅发起一次，避免弹窗任意刷新时重复创建 Future。
+/// 按「外观与显示 / 课表与校园 / 通知与提醒 / 账号管理 / 关于与反馈」分组呈现，
+/// 版本号、课前提醒开关、桌面小组件权限等异步查询在 [initState] 仅发起一次，
+/// 避免弹窗刷新时重复创建 Future。
 class HomeSettingsSheet extends StatefulWidget {
   const HomeSettingsSheet({
     super.key,
@@ -138,6 +139,8 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
     }
   }
 
+  Widget _divider() => const Divider(height: 1, indent: 16, endIndent: 16);
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -173,29 +176,42 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               children: [
                 _buildHeader(context, primaryColor),
-                const SizedBox(height: 24),
-                Text(
-                  '常规设置',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: primaryColor,
-                  ),
+                const SizedBox(height: 20),
+                _SettingsSection(
+                  icon: Icons.palette_outlined,
+                  title: '外观与显示',
+                  color: primaryColor,
+                  children: _buildAppearanceTiles(context, primaryColor),
                 ),
-                const SizedBox(height: 8),
-                _buildGeneralCard(context, theme, primaryColor),
-                const SizedBox(height: 24),
-                Text(
-                  '关于',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: primaryColor,
-                  ),
+                const SizedBox(height: 18),
+                _SettingsSection(
+                  icon: Icons.calendar_month_outlined,
+                  title: '课表与校园',
+                  color: primaryColor,
+                  children: _buildScheduleTiles(context, primaryColor),
                 ),
-                const SizedBox(height: 8),
-                _buildAboutCard(context, primaryColor),
-                const SizedBox(height: 24),
+                const SizedBox(height: 18),
+                _SettingsSection(
+                  icon: Icons.notifications_outlined,
+                  title: '通知与提醒',
+                  color: primaryColor,
+                  children: _buildNotificationTiles(theme, primaryColor),
+                ),
+                const SizedBox(height: 18),
+                _SettingsSection(
+                  icon: Icons.manage_accounts_outlined,
+                  title: '账号管理',
+                  color: primaryColor,
+                  children: _buildAccountTiles(primaryColor),
+                ),
+                const SizedBox(height: 18),
+                _SettingsSection(
+                  icon: Icons.info_outline,
+                  title: '关于与反馈',
+                  color: primaryColor,
+                  children: _buildAboutTiles(context, primaryColor),
+                ),
+                const SizedBox(height: 22),
                 SizedBox(
                   width: double.infinity,
                   height: 48,
@@ -220,7 +236,7 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
                 const Center(
                   child: Text(
                     'GPL3.0 License\nOriginal Author: Chendayday-2025\nRemake by: Sdpei-CTCA',
@@ -229,7 +245,7 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
                         TextStyle(fontSize: 12, color: Colors.grey, height: 1.5),
                   ),
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 28),
               ],
             ),
           ),
@@ -243,8 +259,8 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
       child: Column(
         children: [
           Container(
-            width: 70,
-            height: 70,
+            width: 68,
+            height: 68,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
               boxShadow: [
@@ -261,15 +277,15 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
                 'assets/images/logo.png',
                 fit: BoxFit.cover,
                 cacheWidth:
-                    (70 * MediaQuery.devicePixelRatioOf(context)).round(),
+                    (68 * MediaQuery.devicePixelRatioOf(context)).round(),
                 errorBuilder: (context, error, stackTrace) => Container(
                   color: primaryColor,
-                  child: const Icon(Icons.school, size: 40, color: Colors.white),
+                  child: const Icon(Icons.school, size: 38, color: Colors.white),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           const Text(
             '教务小助手',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
@@ -300,216 +316,258 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
     );
   }
 
-  Widget _buildGeneralCard(
+  List<Widget> _buildAppearanceTiles(
     BuildContext context,
-    ThemeData theme,
     Color primaryColor,
   ) {
-    return Card(
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
-      ),
-      child: Column(
-        children: [
-          Consumer<ThemeProvider>(
-            builder: (context, themeProvider, _) {
-              final (themeText, icon) = switch (themeProvider.themeMode) {
-                ThemeMode.system => ('跟随系统', Icons.brightness_auto),
-                ThemeMode.light => ('浅色模式', Icons.brightness_7),
-                ThemeMode.dark => ('深色模式', Icons.brightness_2),
-              };
-              return ListTile(
-                leading: Icon(icon, color: primaryColor),
-                title: const Text('外观主题'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(themeText, style: const TextStyle(color: Colors.grey)),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.chevron_right,
-                        size: 16, color: Colors.grey),
-                  ],
-                ),
-                onTap: themeProvider.toggleTheme,
-              );
-            },
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          ListTile(
-            leading: Icon(Icons.wallpaper, color: primaryColor),
-            title: const Text('课表外观自定义'),
-            subtitle: const Text('自定义课表背景、配色和卡片透明度',
-                style: TextStyle(fontSize: 12)),
-            trailing:
+    return [
+      Consumer<ThemeProvider>(
+        builder: (context, themeProvider, _) {
+          final (themeText, icon) = switch (themeProvider.themeMode) {
+            ThemeMode.system => ('跟随系统', Icons.brightness_auto),
+            ThemeMode.light => ('浅色模式', Icons.brightness_7),
+            ThemeMode.dark => ('深色模式', Icons.brightness_2),
+          };
+          return ListTile(
+            leading: Icon(icon, color: primaryColor),
+            title: const Text('外观主题'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(themeText, style: const TextStyle(color: Colors.grey)),
+                const SizedBox(width: 8),
                 const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (_) => const WallpaperSettingsScreen()),
-              );
-            },
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          Selector<DataProvider, ({bool isLocal, bool loading})>(
-            selector: (_, d) =>
-                (isLocal: d.isScheduleLocalMode, loading: d.scheduleLoading),
-            builder: (sheetContext, state, _) {
-              return ListTile(
-                leading: Icon(Icons.restore, color: primaryColor),
-                title: const Text('恢复课表'),
-                subtitle: Text(
-                  state.isLocal
-                      ? '当前为自定义课表，点击从教务重新获取'
-                      : '从教务网站重新获取最新课表',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: state.loading
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.chevron_right,
-                        size: 16, color: Colors.grey),
-                onTap: state.loading
-                    ? null
-                    : () {
-                        Navigator.pop(sheetContext);
-                        widget.onRestoreSchedule();
-                      },
-              );
-            },
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          Selector<DataProvider, String>(
-            selector: (_, d) => d.campus,
-            builder: (context, campus, _) {
-              return ListTile(
-                leading: Icon(Icons.location_city, color: primaryColor),
-                title: const Text('当前校区'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(campus, style: const TextStyle(color: Colors.grey)),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.compare_arrows,
-                        size: 16, color: Colors.grey),
-                  ],
-                ),
-                onTap: () async {
-                  final newCampus = campus == '济南' ? '日照' : '济南';
-                  await context.read<DataProvider>().setCampus(newCampus);
-                },
-              );
-            },
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          SwitchListTile(
-            secondary: Icon(Icons.notifications_active, color: primaryColor),
-            title: const Text('课前提醒'),
-            subtitle:
-                const Text('课前10分钟发送本地通知', style: TextStyle(fontSize: 12)),
-            value: _reminderEnabled,
-            activeThumbColor: theme.colorScheme.secondary,
-            onChanged: _toggleClassReminder,
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          BackgroundSyncTiles(accentColor: primaryColor),
-          ReminderDiagnosticsTile(accentColor: primaryColor),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          Selector<AttendanceProvider, String>(
-            selector: (_, p) => p.savedUsername,
-            builder: (context, username, _) {
-              return ListTile(
-                leading: Icon(Icons.how_to_reg_outlined, color: primaryColor),
-                title: const Text('智慧考勤账号'),
-                subtitle: Text(
-                  username.isEmpty
-                      ? '未配置，考勤签到前需填写学号与密码'
-                      : '已绑定学号: $username',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: const Icon(Icons.chevron_right,
-                    size: 16, color: Colors.grey),
-                onTap: () => AttendanceAccountDialog.show(context),
-              );
-            },
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          FutureBuilder<List<WidgetPermissionRequirement>>(
-            future: _unmetPermissionsFuture,
-            builder: (context, snapshot) {
-              final missing = (snapshot.data ?? const [])
-                  .where((item) => item.detectable)
-                  .toList();
-              final subtitle = !WidgetPermissionService.isHomeWidgetSupported
-                  ? '当前平台不支持'
-                  : missing.isNotEmpty
-                      ? '缺少权限：${missing.map((e) => e.title).join('、')}'
-                      : '添加课表、学业进度到桌面';
-              return ListTile(
-                leading: Icon(Icons.widgets_outlined, color: primaryColor),
-                title: const Text('桌面小组件'),
-                subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right,
-                    size: 16, color: Colors.grey),
-                onTap: () => WidgetSettingsSheet.show(context),
-              );
-            },
-          ),
-        ],
+              ],
+            ),
+            onTap: themeProvider.toggleTheme,
+          );
+        },
       ),
-    );
+      _divider(),
+      ListTile(
+        leading: Icon(Icons.wallpaper, color: primaryColor),
+        title: const Text('课表外观自定义'),
+        subtitle: const Text(
+          '自定义课表壁纸、配色、透明顶底栏与卡片',
+          style: TextStyle(fontSize: 12),
+        ),
+        trailing: const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const WallpaperSettingsScreen(),
+            ),
+          );
+        },
+      ),
+    ];
   }
 
-  Widget _buildAboutCard(BuildContext context, Color primaryColor) {
-    return Card(
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
-      ),
-      child: Column(
-        children: [
-          ListTile(
-            leading: Icon(Icons.update, color: primaryColor),
-            title: const Text('检查更新'),
-            trailing:
-                const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
-            onTap: () {
-              Navigator.pop(context);
-              widget.onCheckUpdate();
+  List<Widget> _buildScheduleTiles(
+    BuildContext context,
+    Color primaryColor,
+  ) {
+    return [
+      Selector<DataProvider, String>(
+        selector: (_, d) => d.campus,
+        builder: (context, campus, _) {
+          return ListTile(
+            leading: Icon(Icons.location_city, color: primaryColor),
+            title: const Text('当前校区'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(campus, style: const TextStyle(color: Colors.grey)),
+                const SizedBox(width: 8),
+                const Icon(Icons.compare_arrows, size: 16, color: Colors.grey),
+              ],
+            ),
+            onTap: () async {
+              final newCampus = campus == '济南' ? '日照' : '济南';
+              await context.read<DataProvider>().setCampus(newCampus);
             },
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          ListTile(
-            leading: Icon(Icons.code, color: primaryColor),
-            title: const Text('开源仓库'),
-            subtitle: const Text('GitHub: Sdpei-CTCA/JWHelper',
-                style: TextStyle(fontSize: 12)),
-            trailing:
-                const Icon(Icons.open_in_new, size: 16, color: Colors.grey),
-            onTap: () =>
-                launchUrl(Uri.parse('https://github.com/Sdpei-CTCA/JWHelper')),
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16),
-          ListTile(
-            leading: Icon(Icons.feedback, color: primaryColor),
-            title: const Text('反馈与交流'),
-            subtitle:
-                const Text('加入QQ群反馈问题', style: TextStyle(fontSize: 12)),
+          );
+        },
+      ),
+      _divider(),
+      Selector<DataProvider, ({bool isLocal, bool loading})>(
+        selector: (_, d) =>
+            (isLocal: d.isScheduleLocalMode, loading: d.scheduleLoading),
+        builder: (sheetContext, state, _) {
+          return ListTile(
+            leading: Icon(Icons.restore, color: primaryColor),
+            title: const Text('恢复课表'),
+            subtitle: Text(
+              state.isLocal
+                  ? '当前为自定义课表，点击从教务重新获取'
+                  : '从教务网站重新获取最新课表',
+              style: const TextStyle(fontSize: 12),
+            ),
+            trailing: state.loading
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
+            onTap: state.loading
+                ? null
+                : () {
+                    Navigator.pop(sheetContext);
+                    widget.onRestoreSchedule();
+                  },
+          );
+        },
+      ),
+      _divider(),
+      FutureBuilder<List<WidgetPermissionRequirement>>(
+        future: _unmetPermissionsFuture,
+        builder: (context, snapshot) {
+          final missing = (snapshot.data ?? const [])
+              .where((item) => item.detectable)
+              .toList();
+          final subtitle = !WidgetPermissionService.isHomeWidgetSupported
+              ? '当前平台不支持'
+              : missing.isNotEmpty
+                  ? '缺少权限：${missing.map((e) => e.title).join('、')}'
+                  : '添加课表、学业进度到桌面';
+          return ListTile(
+            leading: Icon(Icons.widgets_outlined, color: primaryColor),
+            title: const Text('桌面小组件'),
+            subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
             trailing:
                 const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
-            onTap: () =>
-                launchUrl(Uri.parse('https://qm.qq.com/q/YOwkJmn3gc')),
-          ),
-        ],
+            onTap: () => WidgetSettingsSheet.show(context),
+          );
+        },
       ),
+    ];
+  }
+
+  List<Widget> _buildNotificationTiles(ThemeData theme, Color primaryColor) {
+    return [
+      SwitchListTile(
+        secondary: Icon(Icons.notifications_active, color: primaryColor),
+        title: const Text('课前提醒'),
+        subtitle:
+            const Text('课前10分钟发送本地通知', style: TextStyle(fontSize: 12)),
+        value: _reminderEnabled,
+        activeThumbColor: theme.colorScheme.secondary,
+        onChanged: _toggleClassReminder,
+      ),
+      _divider(),
+      BackgroundSyncTiles(accentColor: primaryColor),
+      _divider(),
+      ReminderDiagnosticsTile(accentColor: primaryColor),
+    ];
+  }
+
+  List<Widget> _buildAccountTiles(Color primaryColor) {
+    return [
+      Selector<AttendanceProvider, String>(
+        selector: (_, p) => p.savedUsername,
+        builder: (context, username, _) {
+          return ListTile(
+            leading: Icon(Icons.how_to_reg_outlined, color: primaryColor),
+            title: const Text('智慧考勤账号'),
+            subtitle: Text(
+              username.isEmpty
+                  ? '未配置，用于考勤签到、通知公告与校历'
+                  : '已绑定学号: $username',
+              style: const TextStyle(fontSize: 12),
+            ),
+            trailing:
+                const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
+            onTap: () => AttendanceAccountDialog.show(context),
+          );
+        },
+      ),
+    ];
+  }
+
+  List<Widget> _buildAboutTiles(BuildContext context, Color primaryColor) {
+    return [
+      ListTile(
+        leading: Icon(Icons.update, color: primaryColor),
+        title: const Text('检查更新'),
+        trailing: const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
+        onTap: () {
+          Navigator.pop(context);
+          widget.onCheckUpdate();
+        },
+      ),
+      _divider(),
+      ListTile(
+        leading: Icon(Icons.code, color: primaryColor),
+        title: const Text('开源仓库'),
+        subtitle: const Text(
+          'GitHub: Sdpei-CTCA/JWHelper',
+          style: TextStyle(fontSize: 12),
+        ),
+        trailing: const Icon(Icons.open_in_new, size: 16, color: Colors.grey),
+        onTap: () =>
+            launchUrl(Uri.parse('https://github.com/Sdpei-CTCA/JWHelper')),
+      ),
+      _divider(),
+      ListTile(
+        leading: Icon(Icons.feedback, color: primaryColor),
+        title: const Text('反馈与交流'),
+        subtitle:
+            const Text('加入QQ群反馈问题', style: TextStyle(fontSize: 12)),
+        trailing: const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
+        onTap: () => launchUrl(Uri.parse('https://qm.qq.com/q/YOwkJmn3gc')),
+      ),
+    ];
+  }
+}
+
+class _SettingsSection extends StatelessWidget {
+  const _SettingsSection({
+    required this.icon,
+    required this.title,
+    required this.color,
+    required this.children,
+  });
+
+  final IconData icon;
+  final String title;
+  final Color color;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 8),
+          child: Row(
+            children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 6),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Card(
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
+          ),
+          child: Column(children: children),
+        ),
+      ],
     );
   }
 }

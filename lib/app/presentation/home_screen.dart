@@ -23,8 +23,10 @@ import 'package:JWHelper/features/notice/presentation/notice_list_screen.dart';
 import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
 import 'package:JWHelper/features/progress/presentation/progress_screen.dart';
 import 'package:JWHelper/features/schedule/presentation/schedule_screen.dart';
+import 'package:JWHelper/features/schedule/presentation/widgets/schedule_wallpaper_layer.dart';
 import 'package:JWHelper/infrastructure/notifications/notification_service.dart';
 import 'package:JWHelper/infrastructure/platform/widget_permission_service.dart';
+import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -69,6 +71,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         isGridViewNotifier: _isGridSchedule,
         selectedWeekNotifier: _selectedWeek,
         editingNotifier: _scheduleEditing,
+        allowFullBleedWallpaper: true,
       ),
       const AttendanceScreen(),
       const ExamScreen(),
@@ -744,6 +747,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final showLoginErrorPill = !_isAutoLoggingIn &&
         _loginError != null &&
         !context.select<AuthProvider, bool>((a) => a.isLoggedIn);
+    final barStyle = context.select<WallpaperProvider,
+        ({double appBarOpacity, double navBarOpacity})>(
+      (w) => (
+        appBarOpacity: w.appBarOpacity,
+        navBarOpacity: w.navBarOpacity,
+      ),
+    );
+    final isScheduleTab = _currentIndex == 0;
+    final extendAppBar = isScheduleTab && barStyle.appBarOpacity < 1.0;
+    final extendNavBar = isScheduleTab && barStyle.navBarOpacity < 1.0;
+    final showFullBleedWallpaper = extendAppBar || extendNavBar;
+    final theme = Theme.of(context);
+    final baseBarColor =
+        theme.appBarTheme.backgroundColor ?? theme.colorScheme.surface;
 
     return PopScope(
       canPop: !editingThisTab,
@@ -752,9 +769,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _scheduleEditing.value = false;
         }
       },
-      child: Scaffold(
-        appBar: AppBar(
-          centerTitle: false,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: ColoredBox(color: theme.scaffoldBackgroundColor),
+          ),
+          if (showFullBleedWallpaper) const ScheduleWallpaperLayer(),
+          Scaffold(
+            backgroundColor: showFullBleedWallpaper
+                ? Colors.transparent
+                : theme.scaffoldBackgroundColor,
+            extendBodyBehindAppBar: extendAppBar,
+            extendBody: extendNavBar,
+            appBar: AppBar(
+              backgroundColor: isScheduleTab
+                  ? baseBarColor.withValues(alpha: barStyle.appBarOpacity)
+                  : theme.appBarTheme.backgroundColor,
+              surfaceTintColor: Colors.transparent,
+              scrolledUnderElevation: 0,
+              centerTitle: false,
           titleSpacing: 8,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -849,102 +882,118 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ],
         ),
-        body: Stack(
-          children: [
-            for (int i = 0; i < _pages.length; i++)
-              if (_tabActivated[i])
-                TickerMode(
-                  enabled: _currentIndex == i,
-                  child: Offstage(
-                    offstage: _currentIndex != i,
-                    child: _pages[i],
-                  ),
-                ),
-            if (_isAutoLoggingIn)
-              _FloatingStatusPill(
-                bottom: 24,
-                backgroundColor:
-                    Theme.of(context).colorScheme.surface.withValues(alpha: 0.9),
-                shadowAlpha: 0.1,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Theme.of(context).colorScheme.primary,
+        body: Builder(
+          builder: (bodyContext) {
+            final bottomOffset = extendNavBar
+                ? MediaQuery.paddingOf(bodyContext).bottom
+                : 0.0;
+            return Stack(
+              children: [
+                for (int i = 0; i < _pages.length; i++)
+                  if (_tabActivated[i])
+                    TickerMode(
+                      enabled: _currentIndex == i,
+                      child: Offstage(
+                        offstage: _currentIndex != i,
+                        child: _pages[i],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '正在自动登录...',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else if (showLoginErrorPill)
-              _FloatingStatusPill(
-                bottom: 24,
-                backgroundColor: Colors.orange.withValues(alpha: 0.12),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const LoginScreen()),
-                  );
-                },
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.warning_amber_rounded,
-                        size: 14, color: Colors.orange),
-                    const SizedBox(width: 6),
-                    Text(
-                      '登录失败 · 点击重试',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.orange.shade800,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ValueListenableBuilder<UpdateUiState>(
-              valueListenable: _updateService.updateState,
-              builder: (context, state, _) {
-                if (!state.hasUpdate) return const SizedBox.shrink();
-                final tertiary = Theme.of(context).colorScheme.tertiary;
-                return _FloatingStatusPill(
-                  bottom: (_isAutoLoggingIn || showLoginErrorPill) ? 64 : 24,
-                  backgroundColor: tertiary.withValues(alpha: 0.15),
-                  onTap: _showUpdateDialog,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.system_update, size: 14, color: tertiary),
-                      const SizedBox(width: 6),
-                      Text(
-                        '发现新版本 v${state.latestVersion ?? ''}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: tertiary,
-                          fontWeight: FontWeight.w600,
+                if (_isAutoLoggingIn)
+                  _FloatingStatusPill(
+                    bottom: 24 + bottomOffset,
+                    backgroundColor: Theme.of(context)
+                        .colorScheme
+                        .surface
+                        .withValues(alpha: 0.9),
+                    shadowAlpha: 0.1,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      Icon(Icons.chevron_right, size: 14, color: tertiary),
-                    ],
+                        const SizedBox(width: 8),
+                        Text(
+                          '正在自动登录...',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (showLoginErrorPill)
+                  _FloatingStatusPill(
+                    bottom: 24 + bottomOffset,
+                    backgroundColor: Colors.orange.withValues(alpha: 0.12),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const LoginScreen()),
+                      );
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 14, color: Colors.orange),
+                        const SizedBox(width: 6),
+                        Text(
+                          '登录失败 · 点击重试',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.orange.shade800,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                );
-              },
-            ),
-          ],
+                ValueListenableBuilder<UpdateUiState>(
+                  valueListenable: _updateService.updateState,
+                  builder: (context, state, _) {
+                    if (!state.hasUpdate) return const SizedBox.shrink();
+                    final tertiary = Theme.of(context).colorScheme.tertiary;
+                    return _FloatingStatusPill(
+                      bottom: ((_isAutoLoggingIn || showLoginErrorPill)
+                              ? 64
+                              : 24) +
+                          bottomOffset,
+                      backgroundColor: tertiary.withValues(alpha: 0.15),
+                      onTap: _showUpdateDialog,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.system_update, size: 14, color: tertiary),
+                          const SizedBox(width: 6),
+                          Text(
+                            '发现新版本 v${state.latestVersion ?? ''}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: tertiary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(Icons.chevron_right, size: 14, color: tertiary),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
+            );
+          },
         ),
         bottomNavigationBar: NavigationBar(
+          backgroundColor: isScheduleTab
+              ? baseBarColor.withValues(alpha: barStyle.navBarOpacity)
+              : null,
+          surfaceTintColor: Colors.transparent,
           selectedIndex: _currentIndex,
           onDestinationSelected: (index) {
             if (index != 0 && _scheduleEditing.value) {
@@ -984,6 +1033,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
+      ),
+        ],
       ),
     );
   }

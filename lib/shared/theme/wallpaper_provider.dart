@@ -12,6 +12,9 @@ class WallpaperProvider with ChangeNotifier {
   double _gridCardOpacity = 1.0;
   double _panX = 0.0; // -1.0 ~ 1.0, left/right
   double _panY = 0.0; // -1.0 ~ 1.0, up/down
+  double _appBarOpacity = 0.9;
+  double _navBarOpacity = 0.9;
+  String? _activeDefaultThemeKey = defaultThemeKey;
   Color _primaryColor = const Color(0xFF409EFF);
   Color _secondaryColor = const Color(0xFF67C23A);
   Color _accentColor = const Color(0xFFE6A23C);
@@ -30,6 +33,9 @@ class WallpaperProvider with ChangeNotifier {
   double get gridCardOpacity => _gridCardOpacity;
   double get panX => _panX;
   double get panY => _panY;
+  double get appBarOpacity => _appBarOpacity;
+  double get navBarOpacity => _navBarOpacity;
+  String? get activeDefaultThemeKey => _activeDefaultThemeKey;
   Color get primaryColor => _primaryColor;
   Color get secondaryColor => _secondaryColor;
   Color get accentColor => _accentColor;
@@ -69,6 +75,10 @@ class WallpaperProvider with ChangeNotifier {
     _gridCardOpacity = prefs.getDouble('gridCardOpacity') ?? 1.0;
     _panX = prefs.getDouble('wallpaperPanX') ?? 0.0;
     _panY = prefs.getDouble('wallpaperPanY') ?? 0.0;
+    _appBarOpacity =
+        (prefs.getDouble('scheduleAppBarOpacity') ?? 0.9).clamp(0.0, 1.0);
+    _navBarOpacity =
+        (prefs.getDouble('scheduleNavBarOpacity') ?? 0.9).clamp(0.0, 1.0);
     
     // Load saved extracted wallpaper colors
     final extPrimary = prefs.getInt('wallpaperExtractedPrimary');
@@ -83,6 +93,7 @@ class WallpaperProvider with ChangeNotifier {
     if (_wallpaperPath == null) {
       if (themeKey != null) {
         _applyThemeColors(themeKey);
+        _activeDefaultThemeKey = themeKey;
       } else {
         final primaryValue = prefs.getInt('wallpaperPrimaryColor');
         if (primaryValue != null) {
@@ -93,8 +104,10 @@ class WallpaperProvider with ChangeNotifier {
             _secondaryColor = Color(secondaryValue);
           }
           if (accentValue != null) _accentColor = Color(accentValue);
+          _activeDefaultThemeKey = null;
         } else {
           _applyThemeColors(defaultThemeKey);
+          _activeDefaultThemeKey = defaultThemeKey;
           await _persistThemeColors(defaultThemeKey);
         }
       }
@@ -106,6 +119,7 @@ class WallpaperProvider with ChangeNotifier {
       if (primaryValue != null) _primaryColor = Color(primaryValue);
       if (secondaryValue != null) _secondaryColor = Color(secondaryValue);
       if (accentValue != null) _accentColor = Color(accentValue);
+      _activeDefaultThemeKey = themeKey;
     }
     
     _rebuildDerivedPalette();
@@ -198,6 +212,28 @@ class WallpaperProvider with ChangeNotifier {
     _panY.clamp(-1.0, 1.0),
   );
 
+  Future<void> setAppBarOpacity(double value, {bool persist = true}) async {
+    final next = value.clamp(0.0, 1.0);
+    if (next != _appBarOpacity) {
+      _appBarOpacity = next;
+      notifyListeners();
+    }
+    if (!persist) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('scheduleAppBarOpacity', _appBarOpacity);
+  }
+
+  Future<void> setNavBarOpacity(double value, {bool persist = true}) async {
+    final next = value.clamp(0.0, 1.0);
+    if (next != _navBarOpacity) {
+      _navBarOpacity = next;
+      notifyListeners();
+    }
+    if (!persist) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('scheduleNavBarOpacity', _navBarOpacity);
+  }
+
   // ── Default themes ─────────────────────────────────────────
 
   static const Map<String, Map<String, dynamic>> defaultThemes = {
@@ -256,6 +292,7 @@ class WallpaperProvider with ChangeNotifier {
     if (theme == null) return;
 
     _applyThemeColors(themeKey);
+    _activeDefaultThemeKey = themeKey;
     await _persistThemeColors(themeKey);
     notifyListeners();
   }
@@ -293,6 +330,7 @@ class WallpaperProvider with ChangeNotifier {
     _primaryColor = _extractedPrimary!;
     _secondaryColor = _extractedSecondary ?? _secondaryColor;
     _accentColor = _extractedAccent ?? _accentColor;
+    _activeDefaultThemeKey = null;
     _rebuildDerivedPalette();
 
     notifyListeners();
@@ -342,6 +380,7 @@ class WallpaperProvider with ChangeNotifier {
       _extractedPrimary = _primaryColor;
       _extractedSecondary = _secondaryColor;
       _extractedAccent = _accentColor;
+      _activeDefaultThemeKey = null;
 
       // Save colors
       final prefs = await SharedPreferences.getInstance();
@@ -426,6 +465,7 @@ class WallpaperProvider with ChangeNotifier {
     _panX = 0.0;
     _panY = 0.0;
     _applyThemeColors(defaultThemeKey);
+    _activeDefaultThemeKey = defaultThemeKey;
     _extractedPrimary = null;
     _extractedSecondary = null;
     _extractedAccent = null;

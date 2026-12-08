@@ -81,6 +81,7 @@ class _DayScheduleView extends StatelessWidget {
     final effectiveWeek = currentWeek > 0 ? currentWeek : 1;
 
     final dayItems = groupedSchedule[dayIndex] ?? const [];
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     if (!isEditing && dayItems.isEmpty) {
       return GestureDetector(
@@ -90,6 +91,7 @@ class _DayScheduleView extends StatelessWidget {
           onRefresh: () => refreshScheduleWithFeedback(context, dataProvider),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.only(bottom: bottomInset),
             children: const [
               SizedBox(height: 100),
               Center(
@@ -150,7 +152,7 @@ class _DayScheduleView extends StatelessWidget {
         onRefresh: () => refreshScheduleWithFeedback(context, dataProvider),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
           children: [
             if (isEditing || morningWidgets.isNotEmpty) ...[
               _buildSectionHeader(context, '上午'),

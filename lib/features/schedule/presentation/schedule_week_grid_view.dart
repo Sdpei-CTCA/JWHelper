@@ -434,6 +434,9 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
               }
 
               return SingleChildScrollView(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.paddingOf(context).bottom,
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

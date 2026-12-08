@@ -110,4 +110,40 @@ void main() {
     await provider.resetPan();
     expect(notifications, 1);
   });
+
+  test('appBarOpacity and navBarOpacity default to 0.9, persist, clamp, and survive clearWallpaper',
+      () async {
+    final provider = WallpaperProvider();
+    await _waitLoaded(provider);
+
+    expect(provider.appBarOpacity, closeTo(0.9, 1e-6));
+    expect(provider.navBarOpacity, closeTo(0.9, 1e-6));
+
+    await provider.setAppBarOpacity(0.25, persist: false);
+    await provider.setNavBarOpacity(1.2, persist: false);
+    expect(provider.appBarOpacity, closeTo(0.25, 1e-6));
+    expect(provider.navBarOpacity, closeTo(1.0, 1e-6));
+
+    final prefsBeforePersist = await SharedPreferences.getInstance();
+    expect(prefsBeforePersist.containsKey('scheduleAppBarOpacity'), isFalse);
+    expect(prefsBeforePersist.containsKey('scheduleNavBarOpacity'), isFalse);
+
+    await provider.setAppBarOpacity(0.25, persist: true);
+    await provider.setNavBarOpacity(0.8, persist: true);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getDouble('scheduleAppBarOpacity'), closeTo(0.25, 1e-6));
+    expect(prefs.getDouble('scheduleNavBarOpacity'), closeTo(0.8, 1e-6));
+
+    // Reload into a fresh provider instance.
+    final reloaded = WallpaperProvider();
+    await _waitLoaded(reloaded);
+    expect(reloaded.appBarOpacity, closeTo(0.25, 1e-6));
+    expect(reloaded.navBarOpacity, closeTo(0.8, 1e-6));
+
+    // clearWallpaper should preserve bar opacity preferences.
+    await reloaded.clearWallpaper();
+    expect(reloaded.appBarOpacity, closeTo(0.25, 1e-6));
+    expect(reloaded.navBarOpacity, closeTo(0.8, 1e-6));
+  });
 }

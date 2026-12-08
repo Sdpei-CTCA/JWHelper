@@ -16,17 +16,13 @@ class WallpaperPreviewSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final screenWidth = MediaQuery.sizeOf(context).width;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final frameWidth = ((screenWidth - 32 - 12) / 2).clamp(140.0, 200.0);
-    final frameHeight = frameWidth * (19.5 / 9);
-    final decodeWidth = (frameWidth * dpr).round().clamp(180, 720);
 
     final bgImage = provider.wallpaperPath != null
         ? DecorationImage(
             image: ResizeImage(
               FileImage(File(provider.wallpaperPath!)),
-              width: decodeWidth,
+              width: (200 * dpr).round().clamp(180, 720),
             ),
             fit: BoxFit.cover,
             alignment: provider.wallpaperAlignment,
@@ -48,10 +44,20 @@ class WallpaperPreviewSection extends StatelessWidget {
     final dividerColor = Colors.grey.withValues(alpha: 0.15);
 
     Widget phoneShell({
+      required double frameWidth,
+      required double frameHeight,
       required String label,
       required IconData icon,
       required Widget child,
     }) {
+      const navIcons = [
+        Icons.calendar_today,
+        Icons.how_to_reg_outlined,
+        Icons.assignment_outlined,
+        Icons.bar_chart_outlined,
+        Icons.school_outlined,
+      ];
+
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -111,15 +117,39 @@ class WallpaperPreviewSection extends StatelessWidget {
                     left: 0,
                     right: 0,
                     child: Container(
-                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-                      color: appBarBg.withValues(alpha: 0.85),
+                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 5),
+                      color: appBarBg.withValues(alpha: provider.appBarOpacity),
                       child: Text(
                         '第1周 · 周一',
                         style: TextStyle(
                           fontSize: 8,
                           fontWeight: FontWeight.w600,
-                          color: textColor,
+                          color: provider.appBarOpacity < 0.35
+                              ? accent
+                              : textColor,
                         ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      height: 22,
+                      color: appBarBg.withValues(alpha: provider.navBarOpacity),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: List.generate(navIcons.length, (i) {
+                          final active = i == 0;
+                          return Icon(
+                            navIcons[i],
+                            size: 10,
+                            color: active
+                                ? accent
+                                : subTextColor.withValues(alpha: 0.65),
+                          );
+                        }),
                       ),
                     ),
                   ),
@@ -143,10 +173,10 @@ class WallpaperPreviewSection extends StatelessWidget {
 
       return Column(
         children: [
-          const SizedBox(height: 26),
+          const SizedBox(height: 23),
           Container(
-            height: 24,
-            color: tabBg.withValues(alpha: 0.9),
+            height: 22,
+            color: tabBg.withValues(alpha: provider.appBarOpacity),
             child: Row(
               children: List.generate(7, (i) {
                 final isSelected = i == 0;
@@ -181,7 +211,7 @@ class WallpaperPreviewSection extends StatelessWidget {
           ),
           Expanded(
             child: ListView.builder(
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.fromLTRB(6, 6, 6, 26),
               physics: const NeverScrollableScrollPhysics(),
               itemCount: mockCourses.length,
               itemBuilder: (context, index) {
@@ -298,10 +328,10 @@ class WallpaperPreviewSection extends StatelessWidget {
 
       return Column(
         children: [
-          const SizedBox(height: 26),
+          const SizedBox(height: 23),
           Container(
-            height: 22,
-            color: tabBg.withValues(alpha: 0.9),
+            height: 20,
+            color: tabBg.withValues(alpha: provider.appBarOpacity),
             child: Row(
               children: [
                 SizedBox(
@@ -329,85 +359,88 @@ class WallpaperPreviewSection extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 16,
-                  child: Column(
-                    children: List.generate(4, (row) {
-                      return Expanded(
-                        child: Center(
-                          child: Text(
-                            '${row + 1}',
-                            style: TextStyle(
-                              fontSize: 7,
-                              fontWeight: FontWeight.bold,
-                              color: subTextColor,
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
-                ),
-                ...List.generate(7, (dayIdx) {
-                  return Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 22),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 16,
                     child: Column(
                       children: List.generate(4, (row) {
-                        final course = gridData[row]?[dayIdx];
                         return Expanded(
-                          child: Container(
-                            margin: const EdgeInsets.all(0.5),
-                            decoration: BoxDecoration(
-                              color: course != null
-                                  ? gridCardBg
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(3),
-                              border: Border.all(
-                                color: course != null
-                                    ? accent.withValues(alpha: 0.25)
-                                    : Colors.grey.withValues(alpha: 0.06),
+                          child: Center(
+                            child: Text(
+                              '${row + 1}',
+                              style: TextStyle(
+                                fontSize: 7,
+                                fontWeight: FontWeight.bold,
+                                color: subTextColor,
                               ),
                             ),
-                            child: course != null && course.name.isNotEmpty
-                                ? Padding(
-                                    padding: const EdgeInsets.all(1),
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          course.name,
-                                          style: TextStyle(
-                                            fontSize: 6,
-                                            fontWeight: FontWeight.bold,
-                                            color: textColor,
-                                          ),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.center,
-                                        ),
-                                        if (course.location.isNotEmpty)
-                                          Text(
-                                            course.location,
-                                            style: TextStyle(
-                                              fontSize: 5,
-                                              color: subTextColor,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                      ],
-                                    ),
-                                  )
-                                : null,
                           ),
                         );
                       }),
                     ),
-                  );
-                }),
-              ],
+                  ),
+                  ...List.generate(7, (dayIdx) {
+                    return Expanded(
+                      child: Column(
+                        children: List.generate(4, (row) {
+                          final course = gridData[row]?[dayIdx];
+                          return Expanded(
+                            child: Container(
+                              margin: const EdgeInsets.all(0.5),
+                              decoration: BoxDecoration(
+                                color: course != null
+                                    ? gridCardBg
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(
+                                  color: course != null
+                                      ? accent.withValues(alpha: 0.25)
+                                      : Colors.grey.withValues(alpha: 0.06),
+                                ),
+                              ),
+                              child: course != null && course.name.isNotEmpty
+                                  ? Padding(
+                                      padding: const EdgeInsets.all(1),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Text(
+                                            course.name,
+                                            style: TextStyle(
+                                              fontSize: 6,
+                                              fontWeight: FontWeight.bold,
+                                              color: textColor,
+                                            ),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.center,
+                                          ),
+                                          if (course.location.isNotEmpty)
+                                            Text(
+                                              course.location,
+                                              style: TextStyle(
+                                                fontSize: 5,
+                                                color: subTextColor,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                        ],
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                          );
+                        }),
+                      ),
+                    );
+                  }),
+                ],
+              ),
             ),
           ),
         ],
@@ -425,28 +458,39 @@ class WallpaperPreviewSection extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          '以下预览为预设示例课表，用于展示外观调整效果',
+          '以下预览为预设示例课表，用于展示壁纸、透明顶底栏与卡片调整效果',
           style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
             fontSize: 12,
           ),
         ),
         const SizedBox(height: 12),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            phoneShell(
-              label: '列表布局',
-              icon: Icons.view_agenda_rounded,
-              child: listContent(),
-            ),
-            const SizedBox(width: 12),
-            phoneShell(
-              label: '网格布局',
-              icon: Icons.grid_view_rounded,
-              child: gridContent(),
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final frameWidth =
+                ((constraints.maxWidth - 12) / 2).clamp(115.0, 190.0);
+            final frameHeight = frameWidth * (19.5 / 9);
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                phoneShell(
+                  frameWidth: frameWidth,
+                  frameHeight: frameHeight,
+                  label: '列表布局',
+                  icon: Icons.view_agenda_rounded,
+                  child: listContent(),
+                ),
+                const SizedBox(width: 12),
+                phoneShell(
+                  frameWidth: frameWidth,
+                  frameHeight: frameHeight,
+                  label: '网格布局',
+                  icon: Icons.grid_view_rounded,
+                  child: gridContent(),
+                ),
+              ],
+            );
+          },
         ),
       ],
     );

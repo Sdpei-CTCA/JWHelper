@@ -8,6 +8,7 @@ import 'package:JWHelper/features/attendance/presentation/attendance_provider.da
 import 'package:JWHelper/features/attendance/presentation/attendance_web_actions.dart';
 import 'package:JWHelper/features/notice/presentation/notice_entry_style.dart';
 import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
+import 'package:JWHelper/features/notice/presentation/school_calendar_provider.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
 import 'package:JWHelper/shared/theme/theme_provider.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
@@ -52,6 +53,10 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProxyProvider<AttendanceProvider, NoticeProvider>(
           create: (_) => NoticeProvider(),
           update: (_, attendance, notice) => notice!..attachAuth(attendance),
+        ),
+        ChangeNotifierProxyProvider<AttendanceProvider, SchoolCalendarProvider>(
+          create: (_) => SchoolCalendarProvider(),
+          update: (_, attendance, calendar) => calendar!..attachAuth(attendance),
         ),
         ChangeNotifierProvider(create: (_) => NoticeEntryStyleProvider()),
       ],

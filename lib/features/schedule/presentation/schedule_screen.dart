@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +12,7 @@ import 'package:JWHelper/features/schedule/domain/schedule_item.dart';
 import 'package:JWHelper/features/schedule/presentation/course_editor_sheet.dart';
 import 'package:JWHelper/features/schedule/presentation/course_move_sheet.dart';
 import 'package:JWHelper/features/schedule/presentation/widgets/jiggle.dart';
+import 'package:JWHelper/features/schedule/presentation/widgets/schedule_wallpaper_layer.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 
 part 'schedule_day_view.dart';
@@ -344,12 +344,14 @@ class ScheduleScreen extends StatefulWidget {
   final ValueNotifier<bool> isGridViewNotifier;
   final ValueNotifier<int> selectedWeekNotifier;
   final ValueNotifier<bool> editingNotifier;
+  final bool allowFullBleedWallpaper;
 
   const ScheduleScreen({
     super.key,
     required this.isGridViewNotifier,
     required this.selectedWeekNotifier,
     required this.editingNotifier,
+    this.allowFullBleedWallpaper = false,
   });
 
   @override
@@ -404,6 +406,31 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final barStyle = context.select<WallpaperProvider,
+        ({double appBarOpacity, double navBarOpacity})>(
+      (w) => (
+        appBarOpacity: w.appBarOpacity,
+        navBarOpacity: w.navBarOpacity,
+      ),
+    );
+    final fullBleed = widget.allowFullBleedWallpaper &&
+        (barStyle.appBarOpacity < 1.0 || barStyle.navBarOpacity < 1.0);
+    final topInset =
+        (widget.allowFullBleedWallpaper && barStyle.appBarOpacity < 1.0)
+            ? MediaQuery.paddingOf(context).top
+            : 0.0;
+
+    Widget withTopBarInset(Widget child) {
+      if (topInset <= 0) return child;
+      return Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: MediaQuery.removePadding(
+          context: context,
+          removeTop: true,
+          child: child,
+        ),
+      );
+    }
 
     final status = context.select<
         DataProvider,
@@ -433,170 +460,134 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       valueListenable: widget.editingNotifier,
       builder: (context, isEditing, _) {
         if (!isEditing && status.termUnavailable && status.termHint != null) {
-          return GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onLongPress: _enterEditMode,
-            child: RefreshIndicator(
-              onRefresh: () => refreshScheduleWithFeedback(
-                context,
-                Provider.of<DataProvider>(context, listen: false),
-              ),
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: [
-                  const SizedBox(height: 120),
-                  Icon(Icons.event_busy_outlined,
-                      size: 48, color: theme.colorScheme.outline),
-                  const SizedBox(height: 16),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Text(
-                      status.termHint!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color:
-                            theme.colorScheme.onSurface.withValues(alpha: 0.7),
-                        fontSize: 15,
-                        height: 1.5,
+          return withTopBarInset(
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onLongPress: _enterEditMode,
+              child: RefreshIndicator(
+                onRefresh: () => refreshScheduleWithFeedback(
+                  context,
+                  Provider.of<DataProvider>(context, listen: false),
+                ),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                    const SizedBox(height: 120),
+                    Icon(Icons.event_busy_outlined,
+                        size: 48, color: theme.colorScheme.outline),
+                    const SizedBox(height: 16),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Text(
+                        status.termHint!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color:
+                              theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                          fontSize: 15,
+                          height: 1.5,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Text(
-                      '长按空白处可进入编辑模式手动添加课程',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color:
-                            theme.colorScheme.onSurface.withValues(alpha: 0.45),
-                        fontSize: 12,
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Text(
+                        '长按空白处可进入编辑模式手动添加课程',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: theme.colorScheme.onSurface
+                              .withValues(alpha: 0.45),
+                          fontSize: 12,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
         }
 
-        return Column(
-          children: [
-            if (status.keptStale && status.keptStaleHint != null)
-              Material(
-                color:
-                    theme.colorScheme.tertiaryContainer.withValues(alpha: 0.92),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.info_outline,
-                          size: 18,
-                          color: theme.colorScheme.onTertiaryContainer),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          status.keptStaleHint!,
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.4,
-                            color: theme.colorScheme.onTertiaryContainer,
+        return withTopBarInset(
+          Column(
+            children: [
+              if (status.keptStale && status.keptStaleHint != null)
+                Material(
+                  color: theme.colorScheme.tertiaryContainer
+                      .withValues(alpha: 0.92),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.info_outline,
+                            size: 18,
+                            color: theme.colorScheme.onTertiaryContainer),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            status.keptStaleHint!,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.4,
+                              color: theme.colorScheme.onTertiaryContainer,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            Expanded(
-              child: Stack(
-                children: [
-                  const _ScheduleWallpaperLayer(),
-                  ValueListenableBuilder<bool>(
-                    valueListenable: widget.isGridViewNotifier,
-                    builder: (context, isGrid, _) {
-                      return AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 260),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        transitionBuilder: (child, animation) {
-                          return ScaleTransition(
-                            scale: Tween<double>(begin: 0.94, end: 1.0)
-                                .animate(animation),
-                            child: FadeTransition(
-                              opacity: animation,
-                              child: child,
-                            ),
-                          );
-                        },
-                        child: isGrid
-                            ? _WeekScheduleGridView(
-                                key: const ValueKey('grid'),
-                                selectedWeekNotifier:
-                                    widget.selectedWeekNotifier,
-                                primarySelections: _primarySelections,
-                                onPrimaryChanged: _updatePrimarySelection,
-                                isEditing: isEditing,
-                                onEnterEditMode: _enterEditMode,
-                              )
-                            : _ScheduleListTabView(
-                                key: const ValueKey('list'),
-                                primarySelections: _primarySelections,
-                                onPrimaryChanged: _updatePrimarySelection,
-                                isEditing: isEditing,
-                                onEnterEditMode: _enterEditMode,
+              Expanded(
+                child: Stack(
+                  children: [
+                    if (!fullBleed) const ScheduleWallpaperLayer(),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: widget.isGridViewNotifier,
+                      builder: (context, isGrid, _) {
+                        return AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 260),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) {
+                            return ScaleTransition(
+                              scale: Tween<double>(begin: 0.94, end: 1.0)
+                                  .animate(animation),
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
                               ),
-                      );
-                    },
-                  ),
-                ],
+                            );
+                          },
+                          child: isGrid
+                              ? _WeekScheduleGridView(
+                                  key: const ValueKey('grid'),
+                                  selectedWeekNotifier:
+                                      widget.selectedWeekNotifier,
+                                  primarySelections: _primarySelections,
+                                  onPrimaryChanged: _updatePrimarySelection,
+                                  isEditing: isEditing,
+                                  onEnterEditMode: _enterEditMode,
+                                )
+                              : _ScheduleListTabView(
+                                  key: const ValueKey('list'),
+                                  primarySelections: _primarySelections,
+                                  onPrimaryChanged: _updatePrimarySelection,
+                                  isEditing: isEditing,
+                                  onEnterEditMode: _enterEditMode,
+                                ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
-    );
-  }
-}
-
-/// 独立壁纸背景层：精准订阅壁纸路径/不透明度/对齐，用 Image 原生 opacity + RepaintBoundary
-/// 彻底消除全屏 Opacity saveLayer() 与滚动/抖动触发的背景重绘。
-class _ScheduleWallpaperLayer extends StatelessWidget {
-  const _ScheduleWallpaperLayer();
-
-  @override
-  Widget build(BuildContext context) {
-    final wp = context.select<
-        WallpaperProvider,
-        ({String? path, double opacity, Alignment alignment})>(
-      (w) => (
-        path: w.wallpaperPath,
-        opacity: w.opacity,
-        alignment: w.wallpaperAlignment,
-      ),
-    );
-    if (wp.path == null) return const SizedBox.shrink();
-
-    final cacheWidth = (MediaQuery.sizeOf(context).width *
-            MediaQuery.devicePixelRatioOf(context))
-        .round();
-
-    return Positioned.fill(
-      child: RepaintBoundary(
-        child: Image.file(
-          File(wp.path!),
-          fit: BoxFit.cover,
-          alignment: wp.alignment,
-          opacity: AlwaysStoppedAnimation<double>(
-            (1.0 - wp.opacity).clamp(0.0, 1.0),
-          ),
-          gaplessPlayback: true,
-          cacheWidth: cacheWidth,
-          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-        ),
-      ),
     );
   }
 }
@@ -635,8 +626,15 @@ class _ScheduleListTabView extends StatelessWidget {
                   : null;
               final weekOffset = (info.currentWeek - 1) * 7;
 
+              final appBarOpacity = context.select<WallpaperProvider, double>(
+                (w) => w.appBarOpacity,
+              );
+              final baseBarColor = theme.appBarTheme.backgroundColor ??
+                  theme.cardTheme.color ??
+                  theme.colorScheme.surface;
+
               return Container(
-                color: theme.cardTheme.color?.withValues(alpha: 0.9),
+                color: baseBarColor.withValues(alpha: appBarOpacity),
                 child: TabBar(
                   isScrollable: false,
                   labelPadding: EdgeInsets.zero,

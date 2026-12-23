@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:provider/provider.dart';
 import 'package:JWHelper/app/coordinators/exam_selection_coordinator.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
@@ -351,11 +351,22 @@ class _ExamScreenState extends State<ExamScreen> {
               builder: (context, state, _) {
                 final isLoading =
                     (state.loading && !_refreshingFilters) || _initLoading;
-                return _buildContent(
-                  semesters: state.semesters,
-                  rounds: state.rounds,
-                  exams: state.exams,
-                  isLoading: isLoading,
+                final contentKey = ValueKey(
+                  '${isLoading}_${_selectedSemester?.id}_${_selectedRound?.id}_${state.exams.isEmpty}',
+                );
+                return AnimatedSwitcher(
+                  duration: AppMotion.fast,
+                  switchInCurve: AppMotion.easeOut,
+                  switchOutCurve: Curves.easeIn,
+                  child: KeyedSubtree(
+                    key: contentKey,
+                    child: _buildContent(
+                      semesters: state.semesters,
+                      rounds: state.rounds,
+                      exams: state.exams,
+                      isLoading: isLoading,
+                    ),
+                  ),
                 );
               },
             ),
@@ -567,11 +578,14 @@ class _ExamScreenState extends State<ExamScreen> {
             ),
           ),
         );
-        if (index >= 6) return card;
-        return card
-            .animate()
-            .fadeIn(delay: (45 * index).ms)
-            .slideY(begin: 0.08, end: 0, curve: Curves.easeOutCubic);
+        return AppEntrance.staggered(
+          index: index,
+          maxAnimatedIndex: 8,
+          step: const Duration(milliseconds: 38),
+          duration: const Duration(milliseconds: 260),
+          slideOffset: const Offset(0, 0.07),
+          child: AppPressable(child: card),
+        );
       },
     );
   }

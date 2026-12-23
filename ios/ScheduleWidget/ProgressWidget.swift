@@ -56,14 +56,30 @@ struct ProgressEntry: TimelineEntry {
 struct ProgressWidgetEntryView: View {
     var entry: ProgressProvider.Entry
 
+    private var creditProgress: Double? {
+        guard let earnedVal = Double(entry.earned),
+              let requiredVal = Double(entry.required),
+              requiredVal > 0 else {
+            return nil
+        }
+        return min(max(earnedVal / requiredVal, 0), 1)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("学业进度")
                     .font(.caption)
+                    .fontWeight(.semibold)
                     .foregroundColor(.secondary)
                 Spacer()
-                if let time = entry.lastUpdated {
+                if let ratio = creditProgress {
+                    Text("已完成 \(Int((ratio * 100).rounded()))%")
+                        .font(.caption2)
+                        .fontWeight(.semibold)
+                        .foregroundColor(WidgetColors.primary)
+                        .widgetLiquidAccent()
+                } else if let time = entry.lastUpdated {
                     Text("更新 \(timeString(time))")
                         .font(.caption2)
                         .foregroundColor(.secondary)
@@ -72,11 +88,18 @@ struct ProgressWidgetEntryView: View {
 
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 Text(entry.gpa)
-                    .font(.system(size: 34, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundColor(WidgetColors.primary)
+                    .widgetLiquidAccent()
                 Text("GPA")
                     .font(.caption)
                     .foregroundColor(.secondary)
+            }
+
+            if let ratio = creditProgress {
+                ProgressView(value: ratio)
+                    .tint(WidgetColors.primary)
+                    .widgetLiquidAccent()
             }
 
             HStack(spacing: 10) {
@@ -119,8 +142,7 @@ struct ProgressStat: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(WidgetColors.cardBackground)
-        .cornerRadius(10)
+        .widgetGlassCard(cornerRadius: 12)
     }
 }
 

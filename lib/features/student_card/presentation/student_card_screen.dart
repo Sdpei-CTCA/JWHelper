@@ -1,0 +1,829 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import 'package:JWHelper/features/attendance/presentation/attendance_account_form.dart';
+import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
+import 'package:JWHelper/features/student_card/data/student_card_cache_store.dart';
+
+/// 数字学生证页面（支持智慧山体免登录 + 本地离线缓存）。
+///
+/// 打开时优先秒开本地缓存，无网或弱网环境也能直接出示；
+/// 在线刷新成功后会自动将自包含 HTML（含样式与内联图片）落盘更新。
+class StudentCardScreen extends StatefulWidget {
+  static const String studentCardUrl =
+      'https://static.sdpei.edu.cn/h5/#/pages/application/urgent-report/student-card';
+  static const String _baseUrl = 'https://static.sdpei.edu.cn/h5/';
+
+  const StudentCardScreen({super.key});
+
+  static Future<void> open(BuildContext context) {
+    return Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const StudentCardScreen()),
+    );
+  }
+
+  @override
+  State<StudentCardScreen> createState() => _StudentCardScreenState();
+}
+
+class _StudentCardScreenState extends State<StudentCardScreen> {
+  final StudentCardCacheStore _cacheStore = StudentCardCacheStore();
+
+  WebViewCookieManager? _cookieManager;
+  WebViewController? _controller;
+  bool _isSupportedPlatform = true;
+  String _activeToken = '';
+  String _activeCtTicket = '';
+  String _activeAppCtTicket = '';
+  String _cacheKeyUser = '';
+
+  StudentCardSnapshot? _cachedSnapshot;
+  bool _showingCached = false;
+  bool _isPreparing = true;
+  bool _isLoading = false;
+  bool _isCapturing = false;
+  bool _capturedThisLoad = false;
+  bool _autoReloginAttempted = false;
+  int _loadGeneration = 0;
+  String? _statusBanner;
+  bool _bannerIsError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _isSupportedPlatform = WebViewPlatform.instance != null;
+
+    if (_isSupportedPlatform) {
+      _cookieManager = WebViewCookieManager();
+      _controller = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setBackgroundColor(const Color(0x00000000))
+        ..setNavigationDelegate(
+          NavigationDelegate(
+            onPageStarted: (_) {
+              if (!_showingCached && mounted) {
+                setState(() => _isLoading = true);
+              }
+            },
+            onPageFinished: (url) async {
+              if (_showingCached) {
+                if (mounted) setState(() => _isLoading = false);
+                return;
+              }
+              await _injectSessionToWebView();
+              if (mounted) setState(() => _isLoading = false);
+              if (await _maybeRecoverFromLoginRedirect(url)) {
+                return;
+              }
+              _scheduleSnapshotCapture(_loadGeneration);
+            },
+            onUrlChange: (change) {
+              final nextUrl = change.url ?? '';
+              if (!_showingCached && _isLoginUrl(nextUrl)) {
+                unawaited(_maybeRecoverFromLoginRedirect(nextUrl));
+              }
+            },
+            onWebResourceError: (error) {
+              if (_showingCached || error.isForMainFrame == false) return;
+              _fallbackToCacheOnError('网络连接不佳，已为你展示本地缓存的学生证');
+            },
+          ),
+        );
+    } else {
+      _isPreparing = false;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _initialize();
+    });
+  }
+
+  Future<void> _initialize() async {
+    final provider = context.read<AttendanceProvider>();
+    await provider.ensureLoaded();
+    if (!mounted) return;
+
+    _cacheKeyUser = provider.savedUsername;
+    final cached = await _cacheStore.read(_cacheKeyUser);
+    if (!mounted) return;
+
+    setState(() {
+      _cachedSnapshot = cached;
+    });
+
+    if (!_isSupportedPlatform) {
+      setState(() => _isPreparing = false);
+      return;
+    }
+
+    // 优先秒开本地缓存，弱网或断网时也能立刻展示学生证。
+    if (cached != null) {
+      await _displayCachedSnapshot(cached);
+      return;
+    }
+
+    // 首次无缓存时直接拉取在线页面（如有账号自动免登录）。
+    await _loadLivePage();
+  }
+
+  Future<void> _displayCachedSnapshot(
+    StudentCardSnapshot snapshot, {
+    String? banner,
+    bool isError = false,
+  }) async {
+    _loadGeneration++;
+    setState(() {
+      _showingCached = true;
+      _isPreparing = false;
+      _isLoading = false;
+      _statusBanner = banner;
+      _bannerIsError = isError;
+    });
+    await _controller?.loadHtmlString(
+      snapshot.html,
+      baseUrl: StudentCardScreen._baseUrl,
+    );
+  }
+
+  Future<void> _fallbackToCacheOnError(String message) async {
+    final cached = _cachedSnapshot;
+    if (cached == null || !mounted) return;
+    await _displayCachedSnapshot(cached, banner: message, isError: false);
+  }
+
+  Future<void> _loadLivePage({bool forceRelogin = false}) async {
+    if (!_isSupportedPlatform) return;
+
+    final generation = ++_loadGeneration;
+    _capturedThisLoad = false;
+    _autoReloginAttempted = forceRelogin;
+
+    if (mounted) {
+      setState(() {
+        _showingCached = false;
+        _isPreparing = true;
+        _isLoading = true;
+        _statusBanner = null;
+        _bannerIsError = false;
+      });
+    }
+
+    try {
+      final provider = context.read<AttendanceProvider>();
+      await provider.ensureLoaded();
+      _cacheKeyUser = provider.savedUsername;
+
+      if (provider.hasSavedCredentials) {
+        // 智慧山体 H5 依赖 APPCTTICKET 与 CTTICKET 两个票据；
+        // 旧版本缓存若缺少任一票据，主动刷新一次统一认证以补齐。
+        final missingPortalTicket =
+            provider.appCtTicket.isEmpty || provider.ctTicket.isEmpty;
+        if (forceRelogin || missingPortalTicket) {
+          final err = await provider.refreshSession();
+          if (err != null && mounted) {
+            if (_cachedSnapshot != null) {
+              await _displayCachedSnapshot(
+                _cachedSnapshot!,
+                banner: '在线刷新失败（$err），已展示本地缓存',
+                isError: false,
+              );
+              return;
+            }
+            setState(() {
+              _statusBanner = '免登录失败：$err，可在页面内手动登录';
+              _bannerIsError = true;
+            });
+          }
+        } else {
+          await provider.ensureAuthorizedWithRecovery();
+        }
+      }
+
+      if (!mounted || generation != _loadGeneration) return;
+
+      _activeToken = provider.userToken;
+      _activeCtTicket = provider.ctTicket;
+      _activeAppCtTicket = provider.appCtTicket;
+      final targetUri = Uri.parse(StudentCardScreen.studentCardUrl);
+
+      await _setAuthCookies(
+        uri: targetUri,
+        userToken: _activeToken,
+        ctTicket: _activeCtTicket,
+        appCtTicket: _activeAppCtTicket,
+      );
+
+      final cookieParts = <String>[
+        if (_activeAppCtTicket.isNotEmpty) 'APPCTTICKET=$_activeAppCtTicket',
+        if (_activeCtTicket.isNotEmpty) 'CTTICKET=$_activeCtTicket',
+        if (_activeToken.isNotEmpty) 'userToken=$_activeToken',
+      ];
+      final headers = <String, String>{
+        if (cookieParts.isNotEmpty) 'Cookie': cookieParts.join('; '),
+        if (_activeToken.isNotEmpty) 'Authorization': 'Bearer $_activeToken',
+        if (_activeToken.isNotEmpty) 'X-User-Token': _activeToken,
+      };
+
+      await _controller?.loadRequest(targetUri, headers: headers);
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _isPreparing = false);
+      }
+    } catch (e) {
+      if (!mounted || generation != _loadGeneration) return;
+      if (_cachedSnapshot != null) {
+        await _displayCachedSnapshot(
+          _cachedSnapshot!,
+          banner: '无法连接校园网，已展示本地缓存的学生证',
+          isError: false,
+        );
+      } else {
+        setState(() {
+          _isPreparing = false;
+          _isLoading = false;
+          _statusBanner = '加载失败：$e';
+          _bannerIsError = true;
+        });
+      }
+    }
+  }
+
+  bool _isLoginUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('/pages/user/login') ||
+        lower.contains('caslogin') ||
+        lower.contains('sso.sdpei.edu.cn');
+  }
+
+  /// 若缓存的票据已在服务端过期导致 H5 跳转到登录页，自动静默重新登录一次并重进学生证。
+  Future<bool> _maybeRecoverFromLoginRedirect(String url) async {
+    if (_autoReloginAttempted || !_isLoginUrl(url) || !mounted) {
+      return false;
+    }
+    final provider = context.read<AttendanceProvider>();
+    if (!provider.hasSavedCredentials) return false;
+    _autoReloginAttempted = true;
+    await _loadLivePage(forceRelogin: true);
+    return true;
+  }
+
+  /// 在 Vue H5 渲染完成后尝试抓取自包含离线快照（多阶段温和重试，避免过早抓到白屏）。
+  void _scheduleSnapshotCapture(int generation) {
+    const delays = [
+      Duration(milliseconds: 1200),
+      Duration(milliseconds: 2600),
+      Duration(milliseconds: 4800),
+    ];
+    for (final delay in delays) {
+      Future<void>.delayed(delay, () {
+        if (!mounted ||
+            _showingCached ||
+            _capturedThisLoad ||
+            generation != _loadGeneration) {
+          return;
+        }
+        _captureAndCacheSnapshot(generation);
+      });
+    }
+  }
+
+  Future<void> _captureAndCacheSnapshot(int generation) async {
+    if (_isCapturing ||
+        _capturedThisLoad ||
+        _showingCached ||
+        _controller == null) {
+      return;
+    }
+    _isCapturing = true;
+    try {
+      final currentHref = _unwrapJsStringResult(
+        await _controller!.runJavaScriptReturningResult('window.location.href'),
+      );
+      if (currentHref != null && _isLoginUrl(currentHref)) {
+        _isCapturing = false;
+        await _maybeRecoverFromLoginRedirect(currentHref);
+        return;
+      }
+
+      final rawResult = await _controller!.runJavaScriptReturningResult(_captureJs);
+      if (!mounted || _showingCached || generation != _loadGeneration) return;
+
+      final jsonStr = _unwrapJsStringResult(rawResult);
+      if (jsonStr == null || jsonStr.isEmpty) return;
+
+      final decoded = jsonDecode(jsonStr);
+      if (decoded is! Map<String, dynamic>) return;
+
+      final text = (decoded['text'] as String?) ?? '';
+      final html = (decoded['html'] as String?) ?? '';
+      final imageCount = (decoded['imgCount'] as num?)?.toInt() ?? 0;
+
+      if (!StudentCardCacheStore.isLikelyValidCardContent(
+        text: text,
+        html: html,
+        imageCount: imageCount,
+      )) {
+        return;
+      }
+
+      final snapshot = StudentCardSnapshot(
+        savedAt: DateTime.now(),
+        html: html,
+        plainText: text,
+        sourceUrl: StudentCardScreen.studentCardUrl,
+      );
+      final saved = await _cacheStore.save(_cacheKeyUser, snapshot);
+      if (saved && mounted && generation == _loadGeneration) {
+        _capturedThisLoad = true;
+        setState(() {
+          _cachedSnapshot = snapshot;
+          _statusBanner = '已更新本地缓存，离线也可直接展示';
+          _bannerIsError = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('Capture student card snapshot failed: $e');
+    } finally {
+      _isCapturing = false;
+    }
+  }
+
+  String? _unwrapJsStringResult(Object result) {
+    if (result is! String) return null;
+    final trimmed = result.trim();
+    if (trimmed.isEmpty || trimmed == 'null' || trimmed == 'undefined') {
+      return null;
+    }
+    // Android WebView wraps string results in JSON quotes; iOS may return raw string.
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is String) return decoded;
+      } catch (_) {}
+    }
+    return trimmed;
+  }
+
+  Future<void> _setAuthCookies({
+    required Uri uri,
+    required String userToken,
+    required String ctTicket,
+    required String appCtTicket,
+  }) async {
+    final domains = <String>{
+      uri.host,
+      'sdpei.edu.cn',
+      'static.sdpei.edu.cn',
+      'sso.sdpei.edu.cn',
+      'jxzlbz.sdpei.edu.cn',
+      'pubfilestor.sdpei.edu.cn',
+    };
+
+    for (final domain in domains) {
+      if (appCtTicket.isNotEmpty) {
+        await _cookieManager?.setCookie(
+          WebViewCookie(
+            name: 'APPCTTICKET',
+            value: appCtTicket,
+            domain: domain,
+            path: '/',
+          ),
+        );
+      }
+      if (ctTicket.isNotEmpty) {
+        await _cookieManager?.setCookie(
+          WebViewCookie(
+            name: 'CTTICKET',
+            value: ctTicket,
+            domain: domain,
+            path: '/',
+          ),
+        );
+      }
+      if (userToken.isNotEmpty) {
+        await _cookieManager?.setCookie(
+          WebViewCookie(
+            name: 'userToken',
+            value: userToken,
+            domain: domain,
+            path: '/',
+          ),
+        );
+      }
+    }
+  }
+
+  String _escapeJs(String value) => value
+      .replaceAll('\\', '\\\\')
+      .replaceAll("'", "\\'")
+      .replaceAll('\n', '')
+      .replaceAll('\r', '');
+
+  Future<void> _injectSessionToWebView() async {
+    final statements = <String>[];
+    if (_activeAppCtTicket.isNotEmpty) {
+      final v = _escapeJs(_activeAppCtTicket);
+      statements.add(
+        "document.cookie='APPCTTICKET=$v;domain=sdpei.edu.cn;path=/';"
+        "document.cookie='APPCTTICKET=$v;path=/';",
+      );
+    }
+    if (_activeCtTicket.isNotEmpty) {
+      final v = _escapeJs(_activeCtTicket);
+      statements.add(
+        "document.cookie='CTTICKET=$v;domain=sdpei.edu.cn;path=/';"
+        "document.cookie='CTTICKET=$v;path=/';",
+      );
+    }
+    if (_activeToken.isNotEmpty) {
+      final v = _escapeJs(_activeToken);
+      statements.add(
+        "window.localStorage.setItem('userToken','$v');"
+        "window.sessionStorage.setItem('userToken','$v');",
+      );
+    }
+    if (_cacheKeyUser.isNotEmpty) {
+      final u = _escapeJs(_cacheKeyUser);
+      statements.add(
+        "window.localStorage.setItem('userid', JSON.stringify({type:'string',data:'$u'}));",
+      );
+    }
+    if (_activeAppCtTicket.isNotEmpty || _activeCtTicket.isNotEmpty) {
+      statements.add(
+        "window.localStorage.setItem('isLogin', JSON.stringify({type:'boolean',data:true}));",
+      );
+    }
+    if (statements.isEmpty) return;
+    try {
+      await _controller?.runJavaScript(statements.join());
+    } catch (_) {}
+  }
+
+  Future<void> _editAccount() async {
+    final saved = await AttendanceAccountDialog.show(context);
+    if (!saved || !mounted) return;
+    await _loadLivePage(forceRelogin: true);
+  }
+
+  Future<void> _clearCacheAndReload() async {
+    await _cacheStore.clear(_cacheKeyUser);
+    if (!mounted) return;
+    setState(() {
+      _cachedSnapshot = null;
+      _showingCached = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已清除学生证本地缓存，正在重新加载')),
+    );
+    await _loadLivePage();
+  }
+
+  Future<void> _openInBrowser() async {
+    final provider = context.read<AttendanceProvider>();
+    if (provider.hasSavedCredentials) {
+      await provider.ensureAuthorizedWithRecovery();
+    }
+    if (!mounted) return;
+
+    final uri = Uri.parse(StudentCardScreen.studentCardUrl);
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法打开浏览器')),
+      );
+    }
+  }
+
+  String _formatSavedAt(DateTime time) {
+    final m = time.month.toString().padLeft(2, '0');
+    final d = time.day.toString().padLeft(2, '0');
+    final h = time.hour.toString().padLeft(2, '0');
+    final min = time.minute.toString().padLeft(2, '0');
+    return '$m-$d $h:$min';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasCredentials = context.select<AttendanceProvider, bool>(
+      (p) => p.hasSavedCredentials,
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: const TooltipVisibility(
+          visible: false,
+          child: BackButton(),
+        ),
+        title: const Text('数字学生证'),
+        actions: [
+          if (_isSupportedPlatform)
+            IconButton(
+              icon: const Icon(Icons.refresh, size: 20),
+              tooltip: '在线刷新并更新缓存',
+              onPressed: () => _loadLivePage(),
+            ),
+          if (_isSupportedPlatform)
+            IconButton(
+              icon: const Icon(Icons.lock_reset, size: 20),
+              tooltip: '重新免登录',
+              onPressed: () => _loadLivePage(forceRelogin: true),
+            ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert, size: 20),
+            onSelected: (value) {
+              switch (value) {
+                case 'account':
+                  _editAccount();
+                case 'clear_cache':
+                  _clearCacheAndReload();
+                case 'browser':
+                  _openInBrowser();
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'account',
+                child: Row(
+                  children: [
+                    Icon(Icons.manage_accounts_outlined, size: 18),
+                    SizedBox(width: 8),
+                    Text('智慧山体账号设置'),
+                  ],
+                ),
+              ),
+              if (_cachedSnapshot != null)
+                const PopupMenuItem(
+                  value: 'clear_cache',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_outline, size: 18),
+                      SizedBox(width: 8),
+                      Text('清除缓存并重拉'),
+                    ],
+                  ),
+                ),
+              const PopupMenuItem(
+                value: 'browser',
+                child: Row(
+                  children: [
+                    Icon(Icons.open_in_browser, size: 18),
+                    SizedBox(width: 8),
+                    Text('用浏览器打开'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (!hasCredentials && _cachedSnapshot == null)
+            Material(
+              color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.7),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.badge_outlined,
+                      size: 18,
+                      color: theme.colorScheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '绑定智慧山体账号后可自动免登录并离线缓存',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _editAccount,
+                      child: const Text('去绑定'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (_showingCached && _cachedSnapshot != null)
+            Material(
+              color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.offline_pin_outlined,
+                      size: 16,
+                      color: theme.colorScheme.onPrimaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _statusBanner ??
+                            '当前展示离线缓存 · 更新于 ${_formatSavedAt(_cachedSnapshot!.savedAt)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 30),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => _loadLivePage(),
+                      child: const Text('在线刷新'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (_statusBanner != null)
+            Material(
+              color: (_bannerIsError
+                      ? theme.colorScheme.errorContainer
+                      : theme.colorScheme.tertiaryContainer)
+                  .withValues(alpha: 0.65),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                child: Row(
+                  children: [
+                    Icon(
+                      _bannerIsError
+                          ? Icons.info_outline
+                          : Icons.check_circle_outline,
+                      size: 16,
+                      color: _bannerIsError
+                          ? theme.colorScheme.onErrorContainer
+                          : theme.colorScheme.onTertiaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _statusBanner!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: _bannerIsError
+                              ? theme.colorScheme.onErrorContainer
+                              : theme.colorScheme.onTertiaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          Expanded(
+            child: _isSupportedPlatform
+                ? Stack(
+                    children: [
+                      WebViewWidget(controller: _controller!),
+                      if (_isPreparing || _isLoading)
+                        const Center(child: CircularProgressIndicator()),
+                    ],
+                  )
+                : _buildUnsupportedPlatformView(theme),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUnsupportedPlatformView(ThemeData theme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.badge_outlined,
+              size: 44,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              '当前平台不支持应用内网页视图',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '可使用系统浏览器打开数字学生证页面。',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _openInBrowser,
+              icon: const Icon(Icons.open_in_browser, size: 18),
+              label: const Text('用浏览器打开'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 抓取当前渲染好的 DOM，将同源样式与图片内联为自包含 HTML，剥离脚本以便离线秒开。
+  static const String _captureJs = r'''
+(function() {
+  try {
+    var href = (window.location && window.location.href) ? window.location.href : '';
+    if (href.indexOf('/pages/user/login') !== -1 || href.indexOf('student-card') === -1) {
+      return '';
+    }
+    if (document.querySelector('input[type="password"]')) {
+      return '';
+    }
+    var body = document.body;
+    if (!body) return '';
+    var text = (body.innerText || '').trim();
+    if (!text || text.indexOf('欢迎登录') !== -1 || text.indexOf('用户协议及隐私政策') !== -1) {
+      return '';
+    }
+    var nameEl = document.querySelector('.info-name');
+    if (nameEl) {
+      var nameText = (nameEl.innerText || '').replace(/学生|教职工|\s+/g, '');
+      if (!nameText) return '';
+    }
+    var cssParts = [];
+    try {
+      for (var i = 0; i < document.styleSheets.length; i++) {
+        var sheet = document.styleSheets[i];
+        try {
+          var rules = sheet.cssRules;
+          if (!rules) continue;
+          for (var j = 0; j < rules.length; j++) {
+            cssParts.push(rules[j].cssText);
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
+
+    var clone = document.documentElement.cloneNode(true);
+    var scripts = clone.querySelectorAll('script, link[rel="modulepreload"]');
+    for (var s = 0; s < scripts.length; s++) {
+      scripts[s].remove();
+    }
+
+    var liveImgs = document.querySelectorAll('img');
+    var cloneImgs = clone.querySelectorAll('img');
+    var imgCount = 0;
+    for (var k = 0; k < liveImgs.length && k < cloneImgs.length; k++) {
+      var img = liveImgs[k];
+      if (!img.complete || img.naturalWidth <= 0) continue;
+      imgCount++;
+      try {
+        var src = img.currentSrc || img.src || '';
+        if (src.indexOf('data:') === 0) {
+          cloneImgs[k].setAttribute('src', src);
+          continue;
+        }
+        var maxSide = 720;
+        var w = img.naturalWidth;
+        var h = img.naturalHeight;
+        if (w > maxSide || h > maxSide) {
+          var scale = maxSide / Math.max(w, h);
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        }
+        var canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        var dataUrl = canvas.toDataURL('image/png');
+        if (dataUrl && dataUrl.length > 32) {
+          cloneImgs[k].setAttribute('src', dataUrl);
+        }
+      } catch (e) {}
+    }
+
+    var head = clone.querySelector('head');
+    if (head && cssParts.length > 0) {
+      var styleEl = document.createElement('style');
+      styleEl.textContent = cssParts.join('\n');
+      head.appendChild(styleEl);
+    }
+
+    return JSON.stringify({
+      text: text,
+      imgCount: imgCount,
+      html: '<!DOCTYPE html>' + clone.outerHTML
+    });
+  } catch (e) {
+    return '';
+  }
+})();
+''';
+}

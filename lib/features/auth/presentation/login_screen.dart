@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:JWHelper/features/auth/presentation/auth_provider.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
 import 'package:JWHelper/app/presentation/home_screen.dart';
@@ -211,29 +211,43 @@ class _LoginScreenState extends State<LoginScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               // Logo
-              const Icon(Icons.school_rounded,
-                      size: 80, color: Color(0xFF409EFF))
-                  .animate()
-                  .scale(duration: 600.ms, curve: Curves.easeOutBack),
+              const AppEntrance(
+                duration: Duration(milliseconds: 520),
+                beginScale: 0.72,
+                curve: Curves.easeOutBack,
+                child: Icon(Icons.school_rounded,
+                    size: 80, color: Color(0xFF409EFF)),
+              ),
               const SizedBox(height: 16),
-              Text(
-                "教务小助手",
-                style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: theme.colorScheme.onSurface),
-              ).animate().fadeIn(delay: 200.ms).moveY(begin: 10, end: 0),
+              AppEntrance(
+                delay: const Duration(milliseconds: 140),
+                slideOffset: const Offset(0, 0.25),
+                child: Text(
+                  "教务小助手",
+                  style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.onSurface),
+                ),
+              ),
               const SizedBox(height: 8),
-              Text(
-                "请使用学号和密码登录",
-                style: TextStyle(
-                    fontSize: 14,
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
-              ).animate().fadeIn(delay: 300.ms),
+              AppEntrance(
+                delay: const Duration(milliseconds: 220),
+                child: Text(
+                  "请使用学号和密码登录",
+                  style: TextStyle(
+                      fontSize: 14,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+                ),
+              ),
               const SizedBox(height: 40),
 
               // Card
-              Container(
+              AppEntrance(
+                delay: const Duration(milliseconds: 280),
+                duration: const Duration(milliseconds: 340),
+                slideOffset: const Offset(0, 0.06),
+                child: Container(
                 constraints: const BoxConstraints(maxWidth: 400),
                 padding: const EdgeInsets.all(32),
                 decoration: BoxDecoration(
@@ -277,7 +291,10 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     if (auth.needCaptcha) ...[
                       const SizedBox(height: 16),
-                      Row(
+                      AppEntrance(
+                        duration: const Duration(milliseconds: 220),
+                        slideOffset: const Offset(0, 0.08),
+                        child: Row(
                         children: [
                           Expanded(
                             child: TextField(
@@ -308,7 +325,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                           ),
                         ],
-                      ).animate().fadeIn(),
+                      ),
+                      ),
                     ],
                     const SizedBox(height: 12),
                     Row(
@@ -389,7 +407,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                 ),
-              ).animate().fadeIn(delay: 400.ms).moveY(begin: 20, end: 0),
+              ),
+              ),
             ],
           ),
         ),

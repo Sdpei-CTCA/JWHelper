@@ -166,4 +166,26 @@ void main() {
     expect(prefs.getString('campus_$username'), '日照');
     expect(prefs.getString('campus'), '日照');
   });
+
+  test('DataProvider(initialPrefs) hydrates cached schedule synchronously for instant first frame',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'username': username,
+      'campus_$username': '日照',
+      OfflineCacheKeys.schedule(username):
+          jsonEncode([courseA.toJson(), courseB.toJson()]),
+      OfflineCacheKeys.scheduleTime(username):
+          DateTime.now().millisecondsSinceEpoch,
+      OfflineCacheKeys.scheduleStartDay(username): recentStartDay(),
+    });
+
+    final prefs = await SharedPreferences.getInstance();
+    final provider = DataProvider(initialPrefs: prefs);
+
+    // 构造完成瞬间即已水合，无需等待异步 Future
+    expect(provider.scheduleLoaded, isTrue);
+    expect(provider.schedule, hasLength(2));
+    expect(provider.campus, '日照');
+    expect(provider.currentWeek, greaterThanOrEqualTo(1));
+  });
 }

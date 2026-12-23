@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:provider/provider.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_account_form.dart';
 import 'package:JWHelper/features/notice/data/merge_portal_calendar_source.dart';
@@ -78,12 +78,15 @@ class _SchoolCalendarListScreenState extends State<SchoolCalendarListScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(
-          onPressed: () {
-            if (Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-            }
-          },
+        leading: TooltipVisibility(
+          visible: false,
+          child: BackButton(
+            onPressed: () {
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              }
+            },
+          ),
         ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -156,46 +159,52 @@ class _SchoolCalendarListScreenState extends State<SchoolCalendarListScreen> {
           ),
         );
 
-        if (index >= 8) return tile;
-        return tile
-            .animate()
-            .fadeIn(duration: 220.ms, delay: (index * 26).ms)
-            .slideY(begin: 0.06, end: 0, curve: Curves.easeOutCubic);
+        return AppEntrance.staggered(
+          index: index,
+          maxAnimatedIndex: 8,
+          step: const Duration(milliseconds: 26),
+          duration: const Duration(milliseconds: 220),
+          slideOffset: const Offset(0, 0.06),
+          child: AppPressable(child: tile),
+        );
       },
     );
   }
 
   Widget _buildEmpty() {
     final theme = Theme.of(context);
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      children: [
-        SizedBox(height: MediaQuery.sizeOf(context).height * 0.22),
-        Icon(
-          Icons.calendar_month_outlined,
-          size: 44,
-          color: theme.colorScheme.onSurface.withValues(alpha: 0.35),
-        ),
-        const SizedBox(height: 12),
-        Center(
-          child: Text(
-            '暂无校历数据',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+    return AppEntrance(
+      duration: const Duration(milliseconds: 260),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          SizedBox(height: MediaQuery.sizeOf(context).height * 0.22),
+          Icon(
+            Icons.calendar_month_outlined,
+            size: 44,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.35),
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: Text(
+              '暂无校历数据',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 6),
-        Center(
-          child: Text(
-            '下拉刷新试试',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+          const SizedBox(height: 6),
+          Center(
+            child: Text(
+              '下拉刷新试试',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+              ),
             ),
           ),
-        ),
-      ],
-    ).animate().fadeIn(duration: 260.ms);
+        ],
+      ),
+    );
   }
 
   Widget _buildError(SchoolCalendarProvider calendar) {
@@ -204,71 +213,74 @@ class _SchoolCalendarListScreenState extends State<SchoolCalendarListScreen> {
     final needsBinding = kind == NoticeErrorKind.notConfigured;
     final needsRelogin = kind == NoticeErrorKind.authFailed;
 
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(horizontal: 28),
-      children: [
-        SizedBox(height: MediaQuery.sizeOf(context).height * 0.18),
-        Icon(
-          needsBinding || needsRelogin
-              ? Icons.lock_outline
-              : Icons.cloud_off_outlined,
-          size: 44,
-          color: theme.colorScheme.onSurface.withValues(alpha: 0.35),
-        ),
-        const SizedBox(height: 14),
-        Text(
-          calendar.errorMessage ?? '加载校历失败',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.75),
-            height: 1.6,
+    return AppEntrance(
+      duration: const Duration(milliseconds: 240),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        children: [
+          SizedBox(height: MediaQuery.sizeOf(context).height * 0.18),
+          Icon(
+            needsBinding || needsRelogin
+                ? Icons.lock_outline
+                : Icons.cloud_off_outlined,
+            size: 44,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.35),
           ),
-        ),
-        const SizedBox(height: 20),
-        Center(
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              if (needsBinding || needsRelogin)
-                FilledButton.icon(
-                  onPressed: _bindAccount,
-                  icon: const Icon(Icons.account_circle_outlined, size: 18),
-                  label: Text(needsBinding ? '绑定账号' : '重新登录'),
-                ),
-              OutlinedButton(
-                onPressed: () => calendar.refresh(),
-                child: const Text('重试'),
-              ),
-              OutlinedButton(onPressed: _openWeb, child: const Text('网页版')),
-            ],
-          ),
-        ),
-        if (calendar.diagnostics.isNotEmpty ||
-            calendar.structureSummary.isNotEmpty) ...[
-          const SizedBox(height: 24),
-          if (calendar.diagnostics.isNotEmpty)
-            Text(
-              calendar.diagnostics,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.35),
-                fontSize: 11,
-              ),
+          const SizedBox(height: 14),
+          Text(
+            calendar.errorMessage ?? '加载校历失败',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.75),
+              height: 1.6,
             ),
-          const SizedBox(height: 8),
+          ),
+          const SizedBox(height: 20),
           Center(
-            child: TextButton.icon(
-              onPressed: () => _copyDiagnostics(calendar),
-              icon: const Icon(Icons.copy, size: 16),
-              label: const Text('复制诊断信息'),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                if (needsBinding || needsRelogin)
+                  FilledButton.icon(
+                    onPressed: _bindAccount,
+                    icon: const Icon(Icons.account_circle_outlined, size: 18),
+                    label: Text(needsBinding ? '绑定账号' : '重新登录'),
+                  ),
+                OutlinedButton(
+                  onPressed: () => calendar.refresh(),
+                  child: const Text('重试'),
+                ),
+                OutlinedButton(onPressed: _openWeb, child: const Text('网页版')),
+              ],
             ),
           ),
+          if (calendar.diagnostics.isNotEmpty ||
+              calendar.structureSummary.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            if (calendar.diagnostics.isNotEmpty)
+              Text(
+                calendar.diagnostics,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.35),
+                  fontSize: 11,
+                ),
+              ),
+            const SizedBox(height: 8),
+            Center(
+              child: TextButton.icon(
+                onPressed: () => _copyDiagnostics(calendar),
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('复制诊断信息'),
+              ),
+            ),
+          ],
         ],
-      ],
-    ).animate().fadeIn(duration: 240.ms);
+      ),
+    );
   }
 }
 
@@ -412,33 +424,33 @@ class _CalendarSkeleton extends StatelessWidget {
       );
     }
 
-    return ListView.builder(
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      itemCount: 6,
-      itemBuilder: (context, index) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: theme.dividerColor),
+    return AppShimmer(
+      child: ListView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        itemCount: 6,
+        itemBuilder: (context, index) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: theme.dividerColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  bar(index.isEven ? 0.72 : 0.58, 15),
+                  const SizedBox(height: 8),
+                  bar(0.32, 11),
+                ],
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                bar(index.isEven ? 0.72 : 0.58, 15),
-                const SizedBox(height: 8),
-                bar(0.32, 11),
-              ],
-            ),
-          ),
-        );
-      },
-    )
-        .animate(onPlay: (controller) => controller.repeat(reverse: true))
-        .fade(begin: 0.35, end: 1.0, duration: 700.ms);
+          );
+        },
+      ),
+    );
   }
 }
 

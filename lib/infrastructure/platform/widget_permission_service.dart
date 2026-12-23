@@ -7,7 +7,12 @@ import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-enum WidgetPermissionType { exactAlarm, notification, autostart }
+enum WidgetPermissionType {
+  exactAlarm,
+  notification,
+  batteryOptimization,
+  autostart,
+}
 
 class WidgetPermissionStatus {
   const WidgetPermissionStatus({
@@ -17,6 +22,10 @@ class WidgetPermissionStatus {
     required this.notificationRequired,
     required this.isXiaomiFamily,
     required this.sdkInt,
+    this.oemFamily = 'generic',
+    this.oemDisplayName = 'Android',
+    this.isIgnoringBatteryOptimizations = true,
+    this.batteryOptimizationRequired = false,
   });
 
   final bool canScheduleExactAlarms;
@@ -26,9 +35,28 @@ class WidgetPermissionStatus {
   final bool isXiaomiFamily;
   final int sdkInt;
 
+  /// 厂商家族标识：xiaomi / huawei / honor / oppo / vivo / samsung / meizu / generic
+  final String oemFamily;
+  final String oemDisplayName;
+  final bool isIgnoringBatteryOptimizations;
+  final bool batteryOptimizationRequired;
+
   bool get exactAlarmReady => !exactAlarmRequired || canScheduleExactAlarms;
   bool get notificationReady => !notificationRequired || notificationGranted;
+  bool get batteryOptimizationReady =>
+      !batteryOptimizationRequired || isIgnoringBatteryOptimizations;
 
+  /// 是否需要重点配置「自启动/关联启动」的国产深度定制系统。
+  bool get needsOemAutostartGuide =>
+      isXiaomiFamily ||
+      oemFamily == 'xiaomi' ||
+      oemFamily == 'huawei' ||
+      oemFamily == 'honor' ||
+      oemFamily == 'oppo' ||
+      oemFamily == 'vivo' ||
+      oemFamily == 'meizu';
+
+  /// 基础可检测权限（闹钟 + 通知）是否已就绪。
   bool get detectableReady => exactAlarmReady && notificationReady;
 }
 
@@ -72,15 +100,26 @@ class WidgetPermissionService {
     }
 
     try {
-      final result = await _channel.invokeMethod<Object>('getWidgetPermissionStatus');
+      final result =
+          await _channel.invokeMethod<Object>('getWidgetPermissionStatus');
       if (result is Map) {
+        final oemFamily = (result['oemFamily'] as String?) ?? 'generic';
+        final isXiaomi =
+            result['isXiaomiFamily'] == true || oemFamily == 'xiaomi';
         return WidgetPermissionStatus(
           canScheduleExactAlarms: result['canScheduleExactAlarms'] == true,
           exactAlarmRequired: result['exactAlarmRequired'] == true,
           notificationGranted: result['notificationGranted'] == true,
           notificationRequired: result['notificationRequired'] == true,
-          isXiaomiFamily: result['isXiaomiFamily'] == true,
+          isXiaomiFamily: isXiaomi,
           sdkInt: (result['sdkInt'] as num?)?.toInt() ?? 0,
+          oemFamily: oemFamily,
+          oemDisplayName: (result['oemDisplayName'] as String?) ??
+              oemDisplayNameFor(oemFamily),
+          isIgnoringBatteryOptimizations:
+              result['isIgnoringBatteryOptimizations'] != false,
+          batteryOptimizationRequired:
+              result['batteryOptimizationRequired'] == true,
         );
       }
     } catch (e) {
@@ -88,6 +127,47 @@ class WidgetPermissionService {
     }
 
     return _fallbackStatus();
+  }
+
+  static String detectOemFamilyFromStrings(String manufacturer, String brand) {
+    final combined = '${manufacturer.toLowerCase()} ${brand.toLowerCase()}';
+    if (combined.contains('xiaomi') ||
+        combined.contains('redmi') ||
+        combined.contains('poco')) {
+      return 'xiaomi';
+    }
+    if (combined.contains('honor')) return 'honor';
+    if (combined.contains('huawei')) return 'huawei';
+    if (combined.contains('oppo') ||
+        combined.contains('oneplus') ||
+        combined.contains('realme')) {
+      return 'oppo';
+    }
+    if (combined.contains('vivo') || combined.contains('iqoo')) return 'vivo';
+    if (combined.contains('samsung')) return 'samsung';
+    if (combined.contains('meizu')) return 'meizu';
+    return 'generic';
+  }
+
+  static String oemDisplayNameFor(String family) {
+    switch (family) {
+      case 'xiaomi':
+        return '小米 / 红米 (HyperOS / MIUI)';
+      case 'huawei':
+        return '华为 (HarmonyOS / EMUI)';
+      case 'honor':
+        return '荣耀 (MagicOS)';
+      case 'oppo':
+        return 'OPPO / 一加 / 真我 (ColorOS)';
+      case 'vivo':
+        return 'vivo / iQOO (OriginOS)';
+      case 'samsung':
+        return '三星 (One UI)';
+      case 'meizu':
+        return '魅族 (Flyme)';
+      default:
+        return 'Android';
+    }
   }
 
   static Future<WidgetPermissionStatus> _fallbackStatus() async {
@@ -101,20 +181,94 @@ class WidgetPermissionService {
     ]);
     final exactAlarmStatus = statuses[0];
     final notificationStatus = statuses[1];
-    final brand = info.brand.toLowerCase();
-    final manufacturer = info.manufacturer.toLowerCase();
+    final oemFamily = detectOemFamilyFromStrings(info.manufacturer, info.brand);
 
     return WidgetPermissionStatus(
       canScheduleExactAlarms: exactAlarmStatus.isGranted,
       exactAlarmRequired: exactAlarmRequired,
       notificationGranted: notificationStatus.isGranted,
       notificationRequired: notificationRequired,
-      isXiaomiFamily: manufacturer.contains('xiaomi') ||
-          brand.contains('xiaomi') ||
-          brand.contains('redmi') ||
-          brand.contains('poco'),
+      isXiaomiFamily: oemFamily == 'xiaomi',
       sdkInt: sdkInt,
+      oemFamily: oemFamily,
+      oemDisplayName: oemDisplayNameFor(oemFamily),
+      isIgnoringBatteryOptimizations: true,
+      batteryOptimizationRequired: sdkInt >= 23,
     );
+  }
+
+  static String exactAlarmSettingsHint(WidgetPermissionStatus status) {
+    switch (status.oemFamily) {
+      case 'xiaomi':
+        return '系统设置 → 应用 → 教务小助手 → 权限管理 → 闹钟和提醒 → 允许';
+      case 'huawei':
+      case 'honor':
+        return '系统设置 → 应用和服务 → 应用管理 → 教务小助手 → 权限 → 闹钟和提醒 → 允许';
+      case 'oppo':
+        return '系统设置 → 应用 → 特殊应用权限 → 闹钟和提醒 → 教务小助手 → 允许';
+      case 'vivo':
+        return '系统设置 → 应用与权限 → 特殊应用权限 → 闹钟和提醒 → 教务小助手 → 允许';
+      case 'samsung':
+        return '系统设置 → 应用程序 → 右上角特殊访问 → 闹钟和提醒 → 教务小助手 → 允许';
+      default:
+        return '系统设置 → 应用 → 特殊应用权限 → 闹钟和提醒 → 教务小助手 → 允许';
+    }
+  }
+
+  static String notificationSettingsHint(WidgetPermissionStatus status) {
+    switch (status.oemFamily) {
+      case 'xiaomi':
+        return '系统设置 → 应用 → 教务小助手 → 通知管理 → 允许通知（并开启锁屏/悬浮通知）';
+      case 'huawei':
+      case 'honor':
+        return '系统设置 → 通知和状态栏 → 教务小助手 → 允许通知（开启横幅与锁屏通知）';
+      case 'oppo':
+        return '系统设置 → 通知与状态栏 → 应用通知管理 → 教务小助手 → 允许通知';
+      case 'vivo':
+        return '系统设置 → 通知与状态栏 → 应用通知管理 → 教务小助手 → 允许通知与锁屏显示';
+      case 'samsung':
+        return '系统设置 → 通知 → 应用通知 → 教务小助手 → 允许通知';
+      default:
+        return '系统设置 → 应用 → 教务小助手 → 通知管理 → 允许通知';
+    }
+  }
+
+  static String batterySettingsHint(WidgetPermissionStatus status) {
+    switch (status.oemFamily) {
+      case 'xiaomi':
+        return '系统设置 → 应用 → 教务小助手 → 电量消耗 → 省电策略 → 无限制';
+      case 'huawei':
+      case 'honor':
+        return '系统设置 → 电池 → 应用启动管理 → 教务小助手 → 关闭自动管理并勾选允许后台活动';
+      case 'oppo':
+        return '系统设置 → 电池 → 应用耗电管理 → 教务小助手 → 允许完全后台行为';
+      case 'vivo':
+        return '系统设置 → 电池 → 后台耗电管理 → 教务小助手 → 允许后台高耗电';
+      case 'samsung':
+        return '系统设置 → 应用程序 → 教务小助手 → 电池 → 不受限制';
+      case 'meizu':
+        return '手机管家 → 省电模式 → 待机耗电管理 → 教务小助手 → 允许后台运行';
+      default:
+        return '系统设置 → 应用 → 教务小助手 → 电池 → 不受限制 / 关闭电池优化';
+    }
+  }
+
+  static String autostartSettingsHint(WidgetPermissionStatus status) {
+    switch (status.oemFamily) {
+      case 'xiaomi':
+        return '系统设置 → 应用设置 → 权限管理 → 自启动管理 → 教务小助手 → 开启';
+      case 'huawei':
+      case 'honor':
+        return '系统设置 → 应用和服务 → 应用启动管理 → 教务小助手 → 手动管理（允许自启动与后台活动）';
+      case 'oppo':
+        return '系统设置 → 应用 → 自启动 → 教务小助手 → 开启';
+      case 'vivo':
+        return 'i管家 → 应用管理 → 权限管理 → 自启动 → 教务小助手 → 开启';
+      case 'meizu':
+        return '手机管家 → 权限管理 → 后台管理 → 教务小助手 → 保持后台运行';
+      default:
+        return '系统设置 → 应用管理 → 教务小助手 → 允许自启动 / 后台运行';
+    }
   }
 
   static List<WidgetPermissionRequirement> unmetRequirementsFromStatus(
@@ -125,32 +279,42 @@ class WidgetPermissionService {
     if (status.exactAlarmRequired && !status.canScheduleExactAlarms) {
       missing.add(WidgetPermissionRequirement(
         type: WidgetPermissionType.exactAlarm,
-        title: '闹钟',
+        title: '闹钟和提醒',
         description:
-            '课表小组件需要在每节课结束、跨天时准时刷新，请开启「闹钟」权限（系统名称：闹钟和提醒）。',
-        settingsHint: _exactAlarmSettingsHint(status),
+            '课前提醒与课表小组件需要在每节课前/结束后准时唤醒，请允许「闹钟和提醒」权限。',
+        settingsHint: exactAlarmSettingsHint(status),
       ));
     }
 
     if (status.notificationRequired && !status.notificationGranted) {
-      missing.add(const WidgetPermissionRequirement(
+      missing.add(WidgetPermissionRequirement(
         type: WidgetPermissionType.notification,
         title: '通知（提醒）',
         description:
-            'HyperOS 等系统常将通知显示为「提醒」。'
-            '开启后课前提醒可正常发送，部分机型后台调度也更稳定。',
-        settingsHint: '系统设置 → 应用 → 教务小助手 → 通知管理 → 允许通知',
+            '开启通知后课前提醒与校园新公告可及时弹出，HyperOS/HarmonyOS 等系统常显示为「提醒/通知」。',
+        settingsHint: notificationSettingsHint(status),
       ));
     }
 
-    if (status.isXiaomiFamily) {
-      missing.add(const WidgetPermissionRequirement(
-        type: WidgetPermissionType.autostart,
-        title: '自启动',
+    if (status.batteryOptimizationRequired &&
+        !status.isIgnoringBatteryOptimizations) {
+      missing.add(WidgetPermissionRequirement(
+        type: WidgetPermissionType.batteryOptimization,
+        title: '关闭省电限制（电池优化白名单）',
         description:
-            '小米/红米机型需在「自启动」中允许本应用，'
-            '重启手机后课表小组件才能继续定时刷新。',
-        settingsHint: '系统设置 → 应用设置 → 自启动管理 → 教务小助手 → 开启',
+            '${status.oemDisplayName} 在锁屏或静置后可能拦截后台定时任务，设为「无限制」可显著提高提醒准点率。',
+        settingsHint: batterySettingsHint(status),
+        detectable: false, // 仅作为建议项，不阻塞基础就绪状态
+      ));
+    }
+
+    if (status.needsOemAutostartGuide) {
+      missing.add(WidgetPermissionRequirement(
+        type: WidgetPermissionType.autostart,
+        title: '自启动与后台保活',
+        description:
+            '${status.oemDisplayName} 需在「自启动/应用启动管理」中放行本应用，重启手机后小组件与课前提醒才能自动恢复。',
+        settingsHint: autostartSettingsHint(status),
         detectable: false,
       ));
     }
@@ -165,24 +329,39 @@ class WidgetPermissionService {
     return unmetRequirementsFromStatus(status);
   }
 
-  static String _exactAlarmSettingsHint(WidgetPermissionStatus status) {
-    if (status.isXiaomiFamily) {
-      return '系统设置 → 应用 → 教务小助手 → 权限管理 → 闹钟和提醒 → 允许';
-    }
-    return '系统设置 → 应用 → 特殊应用权限 → 闹钟和提醒 → 教务小助手 → 允许';
-  }
-
   static Future<bool> requestRequirement(WidgetPermissionType type) async {
     switch (type) {
       case WidgetPermissionType.exactAlarm:
         final status = await Permission.scheduleExactAlarm.request();
-        return status.isGranted;
+        if (status.isGranted) return true;
+        try {
+          await _channel.invokeMethod<bool>('openExactAlarmSettings');
+        } catch (_) {
+          await openAppSettings();
+        }
+        return false;
       case WidgetPermissionType.notification:
         final status = await Permission.notification.request();
-        return status.isGranted;
+        if (status.isGranted) return true;
+        try {
+          await _channel.invokeMethod<bool>('openNotificationSettings');
+        } catch (_) {
+          await openAppSettings();
+        }
+        return false;
+      case WidgetPermissionType.batteryOptimization:
+        try {
+          return await _channel
+                  .invokeMethod<bool>('openBatteryOptimizationSettings') ??
+              false;
+        } catch (_) {
+          await openAppSettings();
+          return false;
+        }
       case WidgetPermissionType.autostart:
         try {
-          return await _channel.invokeMethod<bool>('openAutostartSettings') ?? false;
+          return await _channel.invokeMethod<bool>('openAutostartSettings') ??
+              false;
         } catch (_) {
           await openAppSettings();
           return false;
@@ -232,11 +411,11 @@ class WidgetPermissionService {
         [
           WidgetPermissionRequirement(
             type: WidgetPermissionType.exactAlarm,
-            title: '闹钟',
+            title: '闹钟和提醒',
             description:
-                '课表小组件未能设置定时刷新，可能因为未授予「闹钟」权限。'
+                '课表小组件未能设置定时刷新，可能因为未授予「闹钟和提醒」权限。'
                 '请开启后，小组件才能在每节课结束后自动更新。',
-            settingsHint: _exactAlarmSettingsHint(status),
+            settingsHint: exactAlarmSettingsHint(status),
           ),
         ],
       );
@@ -282,7 +461,7 @@ class WidgetPermissionService {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('小组件相关权限'),
+        title: const Text('小组件与提醒权限'),
         content: SingleChildScrollView(child: Column(children: body)),
         actions: [
           TextButton(
@@ -294,13 +473,11 @@ class WidgetPermissionService {
               Navigator.pop(dialogContext);
               for (final item in requirements) {
                 final granted = await requestRequirement(item.type);
-                if (item.type == WidgetPermissionType.autostart) {
+                if (item.type == WidgetPermissionType.autostart ||
+                    item.type == WidgetPermissionType.batteryOptimization) {
                   break;
                 }
                 if (granted) continue;
-                if (context.mounted) {
-                  await openAppSettings();
-                }
                 break;
               }
             },
@@ -316,7 +493,7 @@ class WidgetPermissionService {
       return '长按主屏幕 → 点左上角「+」→ 搜索「教务小助手」→ 添加「今日课表」或「绩点与学分」小组件。';
     }
     if (_isAndroid) {
-      return '长按主屏幕 → 小组件 → 找到「教务小助手」→ 添加「今日课表」或「学业进度」。';
+      return '长按主屏幕 → 小组件 → 找到「教务小助手」→ 添加「今日课表」或「学业进度」（已自动适配浅色/深色主题）。';
     }
     return '当前平台不支持桌面小组件。';
   }

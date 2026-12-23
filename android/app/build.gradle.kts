@@ -31,6 +31,27 @@ android {
         localeFilters.addAll(listOf("zh", "en"))
     }
 
+    packaging {
+        jniLibs {
+            // 本应用通过 GitHub Releases 直接分发分 ABI 安装包，压缩 .so 可显著缩小安装包体积
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += listOf(
+                "META-INF/*.kotlin_module",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/androidx/**/LICENSE.txt",
+                "META-INF/com/android/build/gradle/app-metadata.properties",
+                "kotlin/**/*.kotlin_builtins",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

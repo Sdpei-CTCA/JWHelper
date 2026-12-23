@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:JWHelper/features/evaluation/data/evaluation_service.dart';
 import 'package:JWHelper/features/evaluation/domain/evaluation.dart';
 
@@ -200,11 +200,14 @@ class _EvaluationFormScreenState extends State<EvaluationFormScreen> {
       ),
     );
 
-    if (index >= 6) return card;
-    return card
-        .animate()
-        .fadeIn(duration: 300.ms, delay: (45 * index).ms)
-        .slideY(begin: 0.08, end: 0, curve: Curves.easeOutCubic);
+    return AppEntrance.staggered(
+      index: index,
+      maxAnimatedIndex: 6,
+      step: const Duration(milliseconds: 40),
+      duration: const Duration(milliseconds: 280),
+      slideOffset: const Offset(0, 0.08),
+      child: card,
+    );
   }
 
   Widget _buildChoiceRow(EvaluationQuestion q, ColorScheme colorScheme) {
@@ -427,37 +430,41 @@ class _EvaluationFormScreenState extends State<EvaluationFormScreen> {
           ? null
           : Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: FilledButton.icon(
-                  onPressed: _submitting ? null : _submit,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colorScheme.primary,
-                    foregroundColor: colorScheme.onPrimary,
-                    elevation: 4,
-                    shadowColor: colorScheme.primary.withValues(alpha: 0.4),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16)),
-                  ),
-                  icon: _submitting
-                      ? SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: colorScheme.onPrimary,
-                          ),
-                        )
-                      : const Icon(Icons.check_circle_outline),
-                  label: Text(
-                    _submitting ? '正在提交...' : '提交评价',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
+              child: AppEntrance(
+                delay: const Duration(milliseconds: 180),
+                slideOffset: const Offset(0, 0.35),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 56,
+                  child: FilledButton.icon(
+                    onPressed: _submitting ? null : _submit,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colorScheme.primary,
+                      foregroundColor: colorScheme.onPrimary,
+                      elevation: 4,
+                      shadowColor: colorScheme.primary.withValues(alpha: 0.4),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16)),
+                    ),
+                    icon: _submitting
+                        ? SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colorScheme.onPrimary,
+                            ),
+                          )
+                        : const Icon(Icons.check_circle_outline),
+                    label: Text(
+                      _submitting ? '正在提交...' : '提交评价',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                ).animate().fadeIn(delay: 200.ms).slideY(begin: 0.4, end: 0),
+                ),
               ),
             ),
     );

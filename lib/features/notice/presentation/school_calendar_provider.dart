@@ -54,6 +54,24 @@ class SchoolCalendarProvider with ChangeNotifier {
   String get structureSummary => _structureSummary;
   bool get hasCredentials => _auth?.hasSavedCredentials ?? false;
 
+  /// 响应系统内存压力或退到后台时回收校历图片字节缓存。
+  void trimMemory({bool aggressive = false}) {
+    if (_disposed) return;
+    if (aggressive) {
+      _imageCache.clear();
+      _imageCacheBytes = 0;
+      return;
+    }
+    const lowWatermarkBytes = 4 * 1024 * 1024;
+    while (_imageCache.length > 2 || _imageCacheBytes > lowWatermarkBytes) {
+      final oldestKey = _imageCache.keys.first;
+      final removed = _imageCache.remove(oldestKey);
+      if (removed != null) {
+        _imageCacheBytes -= removed.lengthInBytes;
+      }
+    }
+  }
+
   /// 由 `ChangeNotifierProxyProvider` 绑定统一认证状态。
   ///
   /// 切换账号时清空上一个账号的列表与图片缓存，但不自动触发网络请求。

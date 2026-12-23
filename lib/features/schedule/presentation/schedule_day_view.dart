@@ -125,23 +125,31 @@ class _DayScheduleView extends StatelessWidget {
     final afternoonWidgets = <Widget>[];
     final eveningWidgets = <Widget>[];
 
+    var cardIndex = 0;
     for (final entry in resolvedGroups) {
-      final widget = _CourseGroup(
-        items: entry.group,
-        currentWeek: currentWeek,
-        primarySelections: primarySelections,
-        onPrimaryChanged: onPrimaryChanged,
-        isEditing: isEditing,
-        onEnterEditMode: onEnterEditMode,
+      final groupWidget = AppEntrance.staggered(
+        index: cardIndex++,
+        maxAnimatedIndex: 7,
+        step: const Duration(milliseconds: 28),
+        duration: const Duration(milliseconds: 230),
+        slideOffset: const Offset(0, 0.05),
+        child: _CourseGroup(
+          items: entry.group,
+          currentWeek: currentWeek,
+          primarySelections: primarySelections,
+          onPrimaryChanged: onPrimaryChanged,
+          isEditing: isEditing,
+          onEnterEditMode: onEnterEditMode,
+        ),
       );
 
       switch (PeriodTimeTable.sessionForPeriod(entry.primary.startPeriod)) {
         case ClassSession.morning:
-          morningWidgets.add(widget);
+          morningWidgets.add(groupWidget);
         case ClassSession.afternoon:
-          afternoonWidgets.add(widget);
+          afternoonWidgets.add(groupWidget);
         case ClassSession.evening:
-          eveningWidgets.add(widget);
+          eveningWidgets.add(groupWidget);
       }
     }
 
@@ -364,12 +372,15 @@ class _CourseGroupState extends State<_CourseGroup> {
                           ),
                         ],
                       ),
-                      child: Icon(
-                        _isExpanded
-                            ? Icons.keyboard_arrow_up
-                            : Icons.keyboard_arrow_down,
-                        size: 20,
-                        color: Colors.blue,
+                      child: AnimatedRotation(
+                        turns: _isExpanded ? 0.5 : 0.0,
+                        duration: AppMotion.fast,
+                        curve: AppMotion.easeOut,
+                        child: const Icon(
+                          Icons.keyboard_arrow_down,
+                          size: 20,
+                          color: Colors.blue,
+                        ),
                       ),
                     ),
                   ),
@@ -378,15 +389,25 @@ class _CourseGroupState extends State<_CourseGroup> {
             ),
           ],
         ),
-        if (_isExpanded)
-          ...otherItems.map((item) => Padding(
-                padding: const EdgeInsets.only(left: 16.0),
-                child: _buildCourseCard(
-                  item,
-                  cardOpacity: cardOpacity,
-                  isSecondary: true,
-                ),
-              )),
+        AnimatedSize(
+          duration: AppMotion.standard,
+          curve: AppMotion.easeOut,
+          alignment: Alignment.topCenter,
+          child: _isExpanded
+              ? Column(
+                  children: otherItems
+                      .map((item) => Padding(
+                            padding: const EdgeInsets.only(left: 16.0),
+                            child: _buildCourseCard(
+                              item,
+                              cardOpacity: cardOpacity,
+                              isSecondary: true,
+                            ),
+                          ))
+                      .toList(growable: false),
+                )
+              : const SizedBox.shrink(),
+        ),
       ],
     );
   }
@@ -514,7 +535,9 @@ class _CourseGroupState extends State<_CourseGroup> {
       ),
     );
 
-    if (!widget.isEditing) return card;
+    if (!widget.isEditing) {
+      return AppPressable(child: card);
+    }
 
     return Jiggle(
       enabled: true,

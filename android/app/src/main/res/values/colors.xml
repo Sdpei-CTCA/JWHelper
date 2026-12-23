@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launch_surface">#F5F8FC</color>
+
+    <!-- 桌面小组件浅色主题色板 -->
+    <color name="widget_bg">#F7FFFFFF</color>
+    <color name="widget_border">#14000000</color>
+    <color name="widget_card_bg">#F2F6FC</color>
+    <color name="widget_card_active_bg">#EEF7F0</color>
+    <color name="widget_chip_bg">#EBF4FF</color>
+    <color name="widget_chip_text">#2B7DE9</color>
+    <color name="widget_weekday_bg">#FFF0F0</color>
+    <color name="widget_weekday_text">#E54D4D</color>
+    <color name="widget_text_primary">#1F2937</color>
+    <color name="widget_text_secondary">#5B6573</color>
+    <color name="widget_text_muted">#8A94A6</color>
+    <color name="widget_divider">#E6ECF2</color>
+    <color name="widget_accent_primary">#3B82F6</color>
+    <color name="widget_accent_live">#22C55E</color>
+    <color name="widget_accent_current">#F45B69</color>
+    <color name="widget_progress_track">#E5EDF5</color>
+</resources>

@@ -21,4 +21,23 @@ void main() {
     expect(find.textContaining('##'), findsNothing);
     expect(find.textContaining('**'), findsNothing);
   });
+
+  testWidgets('ReleaseNotesView renders links, inline code, and ordered lists',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ReleaseNotesView(
+            markdown: '# v1.6.0\n\n1. 优化 `APK` 体积\n> 详情见 [发布页](https://example.com)',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('v1.6.0'), findsOneWidget);
+    expect(find.textContaining('优化 APK 体积'), findsOneWidget);
+    expect(find.textContaining('详情见 发布页'), findsOneWidget);
+    expect(find.textContaining('https://example.com'), findsNothing);
+  });
 }

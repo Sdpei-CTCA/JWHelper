@@ -22,9 +22,13 @@ class NoticeProvider with ChangeNotifier {
     NoticeSource? source,
     NoticeCacheStore? store,
     NotificationService? notifications,
+    bool deferInit = false,
   })  : _source = source ?? PubinfoNoticeSource(),
         _store = store ?? NoticeCacheStore(),
-        _notifications = notifications ?? NotificationService();
+        _notifications = notifications ?? NotificationService(),
+        _deferInitialAttach = deferInit;
+
+  final bool _deferInitialAttach;
 
   /// 后台静默检查的最小间隔：太频繁会白白耗流量，也会让「新通知」提醒变噪音。
   static const Duration backgroundCheckInterval = Duration(minutes: 20);
@@ -73,6 +77,28 @@ class NoticeProvider with ChangeNotifier {
   /// 解析失败时的页面结构摘要；用户可一键复制反馈。
   String get structureSummary => _structureSummary;
 
+  /// 响应系统内存压力或退到后台时主动回收图片与详情缓存，降低常驻内存。
+  void trimMemory({bool aggressive = false}) {
+    if (_disposed) return;
+    if (aggressive) {
+      _imageCache.clear();
+      _imageCacheBytes = 0;
+      _detailCache.clear();
+      return;
+    }
+    const lowWatermarkBytes = 4 * 1024 * 1024;
+    while (_imageCache.length > 4 || _imageCacheBytes > lowWatermarkBytes) {
+      final oldestKey = _imageCache.keys.first;
+      final removed = _imageCache.remove(oldestKey);
+      if (removed != null) {
+        _imageCacheBytes -= removed.lengthInBytes;
+      }
+    }
+    while (_detailCache.length > 6) {
+      _detailCache.remove(_detailCache.keys.first);
+    }
+  }
+
   /// 当前账号已保存智慧山体账号密码（不论是否校验通过）。
   bool get hasCredentials => _auth?.hasSavedCredentials ?? false;
 
@@ -88,7 +114,9 @@ class NoticeProvider with ChangeNotifier {
   /// 才干活。
   void attachAuth(AttendanceProvider auth) {
     _auth = auth;
-    unawaited(initialize());
+    if (!_deferInitialAttach || _initialized) {
+      unawaited(initialize());
+    }
   }
 
   /// 首次进入时读缓存；有账号的话再静默刷新一次。

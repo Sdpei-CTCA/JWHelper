@@ -82,6 +82,9 @@ extension ExamDataMixin on DataProvider {
       _examsLoaded = result.loaded;
       _loadedExamSemId = semId;
       _loadedExamRoundId = roundId;
+      if (_examsLoaded) {
+        unawaited(rescheduleExamReminders());
+      }
     } catch (e) {
       debugPrint("Error loading exams: $e");
     } finally {
@@ -114,12 +117,27 @@ extension ExamDataMixin on DataProvider {
       _examsLoaded = result.loaded;
       _loadedExamSemId = semId;
       _loadedExamRoundId = etId;
+      if (_examsLoaded) {
+        unawaited(rescheduleExamReminders());
+      }
     } catch (e) {
       debugPrint("Error loading exams fallback: $e");
       rethrow;
     } finally {
       _examsLoading = false;
       notifyStateChanged();
+    }
+  }
+
+  /// 用当前已加载的考试列表重排本地考试提醒（不触发网络刷新）。
+  Future<void> rescheduleExamReminders({bool force = false}) async {
+    try {
+      await NotificationService().scheduleExamReminders(
+        exams: _exams,
+        force: force,
+      );
+    } catch (e) {
+      debugPrint('Error scheduling exam reminders: $e');
     }
   }
 

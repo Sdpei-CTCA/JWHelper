@@ -6,18 +6,28 @@ class ThemeProvider with ChangeNotifier {
 
   ThemeMode get themeMode => _themeMode;
 
-  ThemeProvider() {
-    _loadThemeMode();
+  ThemeProvider({SharedPreferences? initialPrefs}) {
+    if (initialPrefs != null) {
+      _applyFromPrefs(initialPrefs);
+    } else {
+      _loadThemeMode();
+    }
+  }
+
+  void _applyFromPrefs(SharedPreferences prefs) {
+    final themeIndex = prefs.getInt('themeMode');
+    if (themeIndex != null &&
+        themeIndex >= 0 &&
+        themeIndex < ThemeMode.values.length) {
+      _themeMode = ThemeMode.values[themeIndex];
+    }
   }
 
   Future<void> _loadThemeMode() async {
     final prefs = await SharedPreferences.getInstance();
-    final themeIndex = prefs.getInt('themeMode');
-    if (themeIndex != null &&
-        themeIndex >= 0 &&
-        themeIndex < ThemeMode.values.length &&
-        _themeMode != ThemeMode.values[themeIndex]) {
-      _themeMode = ThemeMode.values[themeIndex];
+    final previous = _themeMode;
+    _applyFromPrefs(prefs);
+    if (_themeMode != previous) {
       notifyListeners();
     }
   }

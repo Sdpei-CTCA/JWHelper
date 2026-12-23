@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:JWHelper/features/evaluation/data/evaluation_service.dart';
 import 'package:JWHelper/features/evaluation/domain/evaluation.dart';
 import 'package:JWHelper/features/evaluation/presentation/evaluation_form_screen.dart';
@@ -220,11 +220,14 @@ class _EvaluationHelperScreenState extends State<EvaluationHelperScreen> {
                         ),
                       ),
                     );
-                    if (index >= 6) return card;
-                    return card
-                        .animate()
-                        .fadeIn(duration: 300.ms)
-                        .slideY(begin: 0.08, end: 0, curve: Curves.easeOutQuad);
+                    return AppEntrance.staggered(
+                      index: index,
+                      maxAnimatedIndex: 6,
+                      step: const Duration(milliseconds: 35),
+                      duration: const Duration(milliseconds: 280),
+                      slideOffset: const Offset(0, 0.08),
+                      child: AppPressable(child: card),
+                    );
                   },
                 ),
     );

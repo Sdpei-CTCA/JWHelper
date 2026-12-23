@@ -10,9 +10,16 @@ import java.util.Calendar
 import java.util.Locale
 
 object ScheduleWidgetDayResolver {
-    private val isoFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
-        isLenient = false
-    }
+    data class ResolvedDay(
+        val displayDate: Calendar,
+        val week: Int,
+        val items: List<JSONObject>,
+    )
+
+    private fun newIsoFormatter(): SimpleDateFormat =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            isLenient = false
+        }
 
     fun refreshIfNeeded(context: Context, prefs: SharedPreferences): Boolean {
         if ((prefs.getString("widget_display_mode", "schedule") ?: "schedule") != "schedule") {
@@ -25,70 +32,57 @@ object ScheduleWidgetDayResolver {
             return false
         }
 
-        val weekJson = prefs.getString("week_schedule", null) ?: return false
-        val anchorWeek = prefs.getString("widget_current_week", "0")?.toIntOrNull() ?: 0
-        val anchorDate = parseIsoDate(prefs.getString("widget_week_anchor_date", null)) ?: savedDate
-        val startDay = prefs.getString("schedule_start_day", null)
-        val resolved = resolveTodayFromCache(
-            weekJson = weekJson,
-            anchorWeek = anchorWeek,
-            anchorDate = anchorDate,
-            startDay = startDay,
-            now = now,
-        ) ?: return false
+        val resolved = resolveDayFromCache(prefs, now) ?: return false
 
-        val editor = prefs.edit()
+        val formatter = newIsoFormatter()
         val array = JSONArray()
         resolved.items.forEach { array.put(it) }
-        editor.putString("today_schedule", array.toString())
-        editor.putString(
-            "today_date",
-            "${resolved.displayDate.get(Calendar.MONTH) + 1}月${resolved.displayDate.get(Calendar.DAY_OF_MONTH)}日",
-        )
-        editor.putString("schedule_date_iso", isoFormatter.format(resolved.displayDate.time))
-        editor.putString("widget_current_week", resolved.week.toString())
-        editor.putString("current_week", "第${resolved.week}周")
-        editor.putString("widget_week_anchor_date", isoFormatter.format(resolved.displayDate.time))
-        editor.apply()
+        prefs.edit()
+            .putString("today_schedule", array.toString())
+            .putString(
+                "today_date",
+                "${resolved.displayDate.get(Calendar.MONTH) + 1}月${resolved.displayDate.get(Calendar.DAY_OF_MONTH)}日",
+            )
+            .putString("schedule_date_iso", formatter.format(resolved.displayDate.time))
+            .putString("widget_current_week", resolved.week.toString())
+            .putString("current_week", "第${resolved.week}周")
+            .putString("widget_week_anchor_date", formatter.format(resolved.displayDate.time))
+            .apply()
         return true
     }
 
-    private data class ResolvedDay(
-        val displayDate: Calendar,
-        val week: Int,
-        val items: List<JSONObject>,
-    )
-
-    private fun resolveTodayFromCache(
-        weekJson: String,
-        anchorWeek: Int,
-        anchorDate: Calendar,
-        startDay: String?,
-        now: Calendar,
+    /** 从本地 `week_schedule` 缓存解析任意目标日期（今天/明天）的课程与周次。 */
+    fun resolveDayFromCache(
+        prefs: SharedPreferences,
+        targetDate: Calendar,
     ): ResolvedDay? {
+        val weekJson = prefs.getString("week_schedule", null) ?: return null
         val allItems = parseItems(weekJson)
         if (allItems.isEmpty()) return null
 
+        val savedDate = parseIsoDate(prefs.getString("schedule_date_iso", null))
+        val anchorWeek = prefs.getString("widget_current_week", "0")?.toIntOrNull() ?: 0
+        val anchorDate = parseIsoDate(prefs.getString("widget_week_anchor_date", null))
+            ?: savedDate
+            ?: targetDate
+        val startDay = prefs.getString("schedule_start_day", null)
+
         val week = resolveWeek(
-            targetDate = now,
+            targetDate = targetDate,
             anchorWeek = anchorWeek,
             anchorDate = anchorDate,
             startDay = startDay,
         )
-        val dayIndex = calendarToDayIndex(now)
+        val dayIndex = calendarToDayIndex(targetDate)
         val items = itemsForDay(allItems, dayIndex, week)
-        val displayDate = now.clone() as Calendar
-        displayDate.set(Calendar.HOUR_OF_DAY, 0)
-        displayDate.set(Calendar.MINUTE, 0)
-        displayDate.set(Calendar.SECOND, 0)
-        displayDate.set(Calendar.MILLISECOND, 0)
+        val displayDate = (targetDate.clone() as Calendar).apply { normalizeDay(this) }
         return ResolvedDay(displayDate = displayDate, week = week, items = items)
     }
 
     private fun parseItems(weekJson: String): List<JSONObject> {
         return try {
             val array = JSONArray(weekJson)
-            buildList {
+            buildList(array.length()) {
                 for (i in 0 until array.length()) {
                     add(array.getJSONObject(i))
                 }
@@ -108,8 +102,16 @@ object ScheduleWidgetDayResolver {
         }.sortedBy { it.optInt("startUnit") }
     }
 
+    /** 完整支持 `weeks` 明确周次数组（单双周/调课/自定义周）与 `weekStart..weekEnd` 区间。 */
     private fun isInCurrentWeek(item: JSONObject, currentWeek: Int): Boolean {
         if (currentWeek <= 0) return true
+        val weeksArray = item.optJSONArray("weeks")
+        if (weeksArray != null) {
+            for (i in 0 until weeksArray.length()) {
+                if (weeksArray.optInt(i) == currentWeek) return true
+            }
+            return false
+        }
         val weekStart = item.optInt("weekStart", 0)
         val weekEnd = item.optInt("weekEnd", 0)
         if (weekStart > 0 && weekEnd > 0) {
@@ -131,12 +133,13 @@ object ScheduleWidgetDayResolver {
     private fun weekFromStartDay(startDay: String?, targetDate: Calendar): Int? {
         if (startDay.isNullOrBlank()) return null
         return try {
-            val start = isoFormatter.parse(startDay) ?: return null
-            val startCal = Calendar.getInstance().apply { time = start }
-            normalizeDay(startCal)
-            val targetDay = targetDate.clone() as Calendar
-            normalizeDay(targetDay)
-            val diffDays = ((targetDay.timeInMillis - startCal.timeInMillis) / (24 * 60 * 60 * 1000)).toInt()
+            val start = newIsoFormatter().parse(startDay) ?: return null
+            val startCal = Calendar.getInstance().apply {
+                time = start
+                normalizeDay(this)
+            }
+            val targetDay = (targetDate.clone() as Calendar).apply { normalizeDay(this) }
+            val diffDays = ((targetDay.timeInMillis - startCal.timeInMillis) / (24L * 60L * 60L * 1000L)).toInt()
             if (diffDays < 0) 1 else diffDays / 7 + 1
         } catch (_: Exception) {
             null
@@ -147,14 +150,15 @@ object ScheduleWidgetDayResolver {
         if (anchorWeek <= 0) return anchorWeek
         if (isSameDay(anchorDate, targetDate)) return anchorWeek
 
-        val anchorDay = anchorDate.clone() as Calendar
-        normalizeDay(anchorDay)
-        val targetDay = targetDate.clone() as Calendar
-        normalizeDay(targetDay)
-        if (!targetDay.after(anchorDay)) return anchorWeek
+        val anchorDay = (anchorDate.clone() as Calendar).apply { normalizeDay(this) }
+        val targetDay = (targetDate.clone() as Calendar).apply { normalizeDay(this) }
+        val diffMillis = targetDay.timeInMillis - anchorDay.timeInMillis
+        val diffDays = (diffMillis / (24L * 60L * 60L * 1000L)).toInt()
+        if (diffDays <= 0) return anchorWeek
 
-        val daysBetween = ((targetDay.timeInMillis - anchorDay.timeInMillis) / (24 * 60 * 60 * 1000)).toInt()
-        return anchorWeek + daysBetween / 7
+        // 跨越周一边界时自动进周（例如周日切到下周一）
+        val anchorDayIdx = calendarToDayIndex(anchorDay)
+        return anchorWeek + (anchorDayIdx + diffDays) / 7
     }
 
     private fun calendarToDayIndex(cal: Calendar): Int {
@@ -164,17 +168,17 @@ object ScheduleWidgetDayResolver {
         }
     }
 
-    private fun parseIsoDate(raw: String?): Calendar? {
+    fun parseIsoDate(raw: String?): Calendar? {
         if (raw.isNullOrBlank()) return null
         return try {
-            val date = isoFormatter.parse(raw) ?: return null
+            val date = newIsoFormatter().parse(raw) ?: return null
             Calendar.getInstance().apply { time = date }
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun isSameDay(left: Calendar, right: Calendar): Boolean {
+    fun isSameDay(left: Calendar, right: Calendar): Boolean {
         return left.get(Calendar.YEAR) == right.get(Calendar.YEAR) &&
             left.get(Calendar.DAY_OF_YEAR) == right.get(Calendar.DAY_OF_YEAR)
     }

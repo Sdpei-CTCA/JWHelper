@@ -55,9 +55,12 @@ class ScheduleLoaderUsecase {
     return prefs.getBool(_localModeKey(username)) ?? false;
   }
 
-  /// 仅读取本地磁盘缓存（不触网），供首帧冷启动快速展示。
-  static Future<ScheduleLoadResult?> readCacheOnly(String username) async {
-    final prefs = await SharedPreferences.getInstance();
+  /// 从已就绪的 [SharedPreferences] 同步读取本地课表缓存，供冷启动首帧零闪烁直接渲染。
+  static ScheduleLoadResult? readCacheFromPrefs(
+    SharedPreferences prefs,
+    String username,
+  ) {
+    if (username.isEmpty) return null;
     if (prefs.getBool(_localModeKey(username)) ?? false) {
       final schedule = _decodeScheduleList(prefs.getString(_cacheKey(username)));
       return ScheduleLoadResult(
@@ -80,7 +83,6 @@ class ScheduleLoaderUsecase {
     final schedule = _decodeScheduleList(cachedData);
     if (schedule == null) return null;
     if (schedule.isEmpty) {
-      await prefs.remove(_startDayKey(username));
       return const ScheduleLoadResult(
         schedule: [],
         startDay: null,
@@ -88,12 +90,26 @@ class ScheduleLoaderUsecase {
         evaluationRequired: false,
       );
     }
+
     return ScheduleLoadResult(
       schedule: schedule,
       startDay: startDayStr,
       loaded: true,
       evaluationRequired: false,
     );
+  }
+
+  /// 仅读取本地磁盘缓存（不触网），供首帧冷启动快速展示。
+  static Future<ScheduleLoadResult?> readCacheOnly(String username) async {
+    final prefs = await SharedPreferences.getInstance();
+    final result = readCacheFromPrefs(prefs, username);
+    if (result != null &&
+        !result.localMode &&
+        result.schedule.isEmpty &&
+        prefs.containsKey(_startDayKey(username))) {
+      await prefs.remove(_startDayKey(username));
+    }
+    return result;
   }
 
   /// 保存用户编辑后的课表，并进入本地模式（不再自动与教务同步）。

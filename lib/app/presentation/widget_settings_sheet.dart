@@ -73,6 +73,8 @@ class _WidgetSettingsSheetState extends State<WidgetSettingsSheet>
         return '闹钟权限已允许';
       case WidgetPermissionType.notification:
         return '通知（提醒）权限已允许';
+      case WidgetPermissionType.batteryOptimization:
+        return '已打开省电优化设置';
       case WidgetPermissionType.autostart:
         return '已打开自启动设置';
     }
@@ -157,7 +159,7 @@ class _WidgetSettingsSheetState extends State<WidgetSettingsSheet>
                       subtitle: status.notificationRequired
                           ? (status.notificationGranted
                               ? '已允许'
-                              : '未允许，HyperOS 上常显示为「提醒」')
+                              : '未允许，部分系统显示为「提醒」')
                           : '当前系统版本无需单独授权',
                       granted: status.notificationReady,
                       actionLabel: status.notificationReady ? null : '去开启',
@@ -165,11 +167,28 @@ class _WidgetSettingsSheetState extends State<WidgetSettingsSheet>
                           ? null
                           : () => _request(WidgetPermissionType.notification),
                     ),
-                    if (status.isXiaomiFamily) ...[
+                    if (status.batteryOptimizationRequired) ...[
                       const SizedBox(height: 8),
                       _PermissionStatusTile(
-                        title: '自启动',
-                        subtitle: 'HyperOS 无法自动检测，请手动确认已开启',
+                        title: '后台省电白名单',
+                        subtitle: status.batteryOptimizationReady
+                            ? '已设为无限制，小组件与提醒更稳定'
+                            : '${status.oemDisplayName} 建议设为「无限制」',
+                        granted: status.batteryOptimizationReady,
+                        actionLabel:
+                            status.batteryOptimizationReady ? null : '去放行',
+                        onAction: status.batteryOptimizationReady
+                            ? null
+                            : () => _request(
+                                WidgetPermissionType.batteryOptimization),
+                      ),
+                    ],
+                    if (status.needsOemAutostartGuide) ...[
+                      const SizedBox(height: 8),
+                      _PermissionStatusTile(
+                        title: '自启动与后台保活',
+                        subtitle:
+                            '${status.oemDisplayName} 无法自动检测，请手动确认已放行',
                         granted: null,
                         actionLabel: '去设置',
                         onAction: () => _request(WidgetPermissionType.autostart),

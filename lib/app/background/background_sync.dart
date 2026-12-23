@@ -61,13 +61,13 @@ class BackgroundSync {
   static Future<void> setNoticePollingEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(noticePollingKey, value);
-    await reschedule();
+    await reschedule(forceUpdate: true);
   }
 
   static Future<void> setClassPollingEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(classPollingKey, value);
-    await reschedule();
+    await reschedule(forceUpdate: true);
   }
 
   /// App 启动时调用一次：注册回调并按开关状态安排/取消周期任务。
@@ -75,14 +75,17 @@ class BackgroundSync {
     if (!isSupported) return;
     try {
       await Workmanager().initialize(backgroundSyncDispatcher);
-      await reschedule();
+      await reschedule(forceUpdate: false);
     } catch (e) {
       debugPrint('Background sync init failed: $e');
     }
   }
 
   /// 任一开关打开就注册周期任务，全关就取消。
-  static Future<void> reschedule() async {
+  ///
+  /// 冷启动时采用 `ExistingPeriodicWorkPolicy.keep`，避免每次打开 App 重置计时器
+  /// 导致后台任务始终延后；仅在用户切换开关时使用 `update`。
+  static Future<void> reschedule({bool forceUpdate = false}) async {
     if (!isSupported) return;
 
     final prefs = await SharedPreferences.getInstance();
@@ -102,7 +105,9 @@ class BackgroundSync {
         frequency: const Duration(hours: 1),
         initialDelay: const Duration(minutes: 5),
         constraints: Constraints(networkType: NetworkType.connected),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+        existingWorkPolicy: forceUpdate
+            ? ExistingPeriodicWorkPolicy.update
+            : ExistingPeriodicWorkPolicy.keep,
       );
     } catch (e) {
       debugPrint('Background sync scheduling failed: $e');

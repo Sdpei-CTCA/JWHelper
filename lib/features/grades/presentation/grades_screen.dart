@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:provider/provider.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
 import 'package:JWHelper/features/grades/domain/grade.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 
 class GradesScreen extends StatefulWidget {
   const GradesScreen({super.key});
@@ -15,6 +16,22 @@ class GradesScreen extends StatefulWidget {
 
 class _GradesScreenState extends State<GradesScreen> {
   String? _selectedSemester;
+  List<Grade>? _cachedSourceGrades;
+  String? _cachedFilterSemester;
+  List<Grade> _cachedFilteredGrades = const [];
+
+  List<Grade> _resolveFilteredGrades(List<Grade> grades, String? semester) {
+    if (identical(_cachedSourceGrades, grades) &&
+        _cachedFilterSemester == semester) {
+      return _cachedFilteredGrades;
+    }
+    _cachedSourceGrades = grades;
+    _cachedFilterSemester = semester;
+    _cachedFilteredGrades = semester == '全部'
+        ? grades
+        : grades.where((g) => g.semester == semester).toList(growable: false);
+    return _cachedFilteredGrades;
+  }
 
   Future<void> _refreshGrades() async {
     try {
@@ -108,9 +125,8 @@ class _GradesScreenState extends State<GradesScreen> {
       _selectedSemester = '全部';
     }
 
-    final filteredGrades = _selectedSemester == '全部'
-        ? grades
-        : grades.where((g) => g.semester == _selectedSemester).toList();
+    final filteredGrades = _resolveFilteredGrades(grades, _selectedSemester);
+    final theme = Theme.of(context);
 
     return Column(
       children: [
@@ -178,95 +194,115 @@ class _GradesScreenState extends State<GradesScreen> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: _refreshGrades,
-            child: filteredGrades.isEmpty
-                ? _buildEmptyBody(
-                    message: '该学期暂无成绩',
-                    gradesLoading: gradesLoading,
-                  )
-                : ListView.builder(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.all(16),
-                    itemCount: filteredGrades.length,
-                    scrollCacheExtent: const ScrollCacheExtent.pixels(2000),
-                    itemBuilder: (context, index) {
-                      final grade = filteredGrades[index];
-                      final scoreVal = double.tryParse(grade.score);
-                      final isFailed = scoreVal != null && scoreVal < 60;
-                      final badgeColor = isFailed
-                          ? Colors.red
-                          : Theme.of(context).colorScheme.primary;
-                      return Card(
-                        elevation: 0,
-                        color: Theme.of(context).cardTheme.color,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(
-                            color: Colors.grey.withValues(alpha: 0.1),
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+            child: AnimatedSwitcher(
+              duration: AppMotion.fast,
+              switchInCurve: AppMotion.easeOut,
+              switchOutCurve: Curves.easeIn,
+              child: filteredGrades.isEmpty
+                  ? KeyedSubtree(
+                      key: ValueKey('empty_$_selectedSemester'),
+                      child: _buildEmptyBody(
+                        message: '该学期暂无成绩',
+                        gradesLoading: gradesLoading,
+                      ),
+                    )
+                  : ListView.builder(
+                      key: ValueKey('list_$_selectedSemester'),
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      itemCount: filteredGrades.length,
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                      itemBuilder: (context, index) {
+                        final grade = filteredGrades[index];
+                        final scoreVal = double.tryParse(grade.score);
+                        final isFailed = scoreVal != null && scoreVal < 60;
+                        final badgeColor =
+                            isFailed ? Colors.red : theme.colorScheme.primary;
+                        final card = AppPressable(
+                          child: Card(
+                            elevation: 0,
+                            color: theme.cardTheme.color,
+                            margin: const EdgeInsets.only(bottom: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: BorderSide(
+                                color: Colors.grey.withValues(alpha: 0.1),
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Expanded(
-                                    child: Text(
-                                      grade.courseName,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          grade.courseName,
+                                          style: const TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color:
+                                              badgeColor.withValues(alpha: 0.1),
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          grade.score,
+                                          style: TextStyle(
+                                            color: badgeColor,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: badgeColor.withValues(alpha: 0.1),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      grade.score,
-                                      style: TextStyle(
-                                        color: badgeColor,
-                                        fontWeight: FontWeight.bold,
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 12,
+                                    runSpacing: 4,
+                                    children: [
+                                      _buildTag(
+                                        Icons.calendar_today,
+                                        grade.semester,
                                       ),
-                                    ),
+                                      _buildTag(
+                                        Icons.class_,
+                                        '${grade.credit} 学分',
+                                      ),
+                                      _buildTag(
+                                        Icons.grade,
+                                        '绩点: ${grade.gpa}',
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 12,
-                                runSpacing: 4,
-                                children: [
-                                  _buildTag(
-                                    Icons.calendar_today,
-                                    grade.semester,
-                                  ),
-                                  _buildTag(
-                                    Icons.class_,
-                                    '${grade.credit} 学分',
-                                  ),
-                                  _buildTag(
-                                    Icons.grade,
-                                    '绩点: ${grade.gpa}',
-                                  ),
-                                ],
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
+                        );
+                        return AppEntrance.staggered(
+                          index: index,
+                          maxAnimatedIndex: 8,
+                          step: const Duration(milliseconds: 28),
+                          duration: const Duration(milliseconds: 240),
+                          slideOffset: const Offset(0, 0.06),
+                          child: card,
+                        );
+                      },
+                    ),
+            ),
           ),
         ),
       ],

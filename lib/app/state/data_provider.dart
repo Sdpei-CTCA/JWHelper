@@ -1,5 +1,7 @@
 library data_provider;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:JWHelper/features/grades/data/grades_service.dart';
@@ -34,6 +36,36 @@ part 'mixins/exam_data_mixin.dart';
 part 'mixins/widget_sync_mixin.dart';
 
 class DataProvider with ChangeNotifier {
+  DataProvider({SharedPreferences? initialPrefs}) {
+    if (initialPrefs != null) {
+      _hydrateFromPrefs(initialPrefs);
+    }
+  }
+
+  void _hydrateFromPrefs(SharedPreferences prefs) {
+    final username = prefs.getString('username') ?? '';
+    if (username.isEmpty) return;
+    _username = username;
+    _campus = prefs.getString('campus_$username') ??
+        prefs.getString('campus') ??
+        '济南';
+    final result = ScheduleLoaderUsecase.readCacheFromPrefs(prefs, username);
+    if (result == null || !result.loaded) return;
+    final shouldApply = result.localMode ||
+        result.schedule.isNotEmpty ||
+        ScheduleTermState.isTermUnavailable(
+          schedule: result.schedule,
+          startDay: result.startDay,
+        );
+    if (!shouldApply) return;
+    _scheduleLocalMode = result.localMode;
+    _applyScheduleResult(
+      schedule: result.schedule,
+      startDay: result.startDay,
+      loaded: result.loaded,
+    );
+  }
+
   final GradesService _gradesService = GradesService();
   final ScheduleService _scheduleService = ScheduleService();
   final ProgressService _progressService = ProgressService();

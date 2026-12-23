@@ -46,6 +46,51 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
   bool _initialized = false;
   final Map<String, Color> _courseColorMap = {};
 
+  /// 按周缓存冲突分组与占用格子，避免 PageView 滑动或局部重建时反复过滤全量课表。
+  List<ScheduleItem>? _cachedScheduleRef;
+  final Map<int, List<List<ScheduleItem>>> _weekConflictCache = {};
+  final Map<int, Set<(int, int)>> _weekOccupiedCache = {};
+
+  void _syncScheduleCache(List<ScheduleItem> schedule) {
+    if (identical(_cachedScheduleRef, schedule)) return;
+    _cachedScheduleRef = schedule;
+    _weekConflictCache.clear();
+    _weekOccupiedCache.clear();
+  }
+
+  List<List<ScheduleItem>> _conflictGroupsForWeek(
+    List<ScheduleItem> schedule,
+    int weekNumber,
+  ) {
+    _syncScheduleCache(schedule);
+    return _weekConflictCache.putIfAbsent(weekNumber, () {
+      final weekSchedule = <ScheduleItem>[];
+      for (final item in schedule) {
+        if (item.occursInWeek(weekNumber)) {
+          weekSchedule.add(item);
+        }
+      }
+      return ScheduleConflict.groupOverlapping(weekSchedule);
+    });
+  }
+
+  Set<(int, int)> _occupiedSlotsForWeek(
+    List<ScheduleItem> schedule,
+    int weekNumber,
+  ) {
+    _syncScheduleCache(schedule);
+    return _weekOccupiedCache.putIfAbsent(weekNumber, () {
+      final occupied = <(int, int)>{};
+      for (final item in schedule) {
+        if (!item.occursInWeek(weekNumber)) continue;
+        for (int p = item.startUnit; p <= item.endUnit; p++) {
+          occupied.add((item.dayIndex, p));
+        }
+      }
+      return occupied;
+    });
+  }
+
   Color _getColorForCourse(String courseName, bool isDark) {
     final baseColor = _courseColorMap.putIfAbsent(
       courseName,
@@ -369,33 +414,48 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                     width: dayCellWidth,
                     height: 56,
                     child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '周${_kScheduleWeekDayLabels[index]}',
-                            style: TextStyle(
-                              fontWeight: isToday
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                              color: isToday
-                                  ? theme.colorScheme.primary
-                                  : primaryTextColor(),
-                              fontSize: 13,
-                            ),
-                          ),
-                          if (dateStr.isNotEmpty)
+                      child: AnimatedContainer(
+                        duration: AppMotion.fast,
+                        curve: AppMotion.easeOut,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isToday
+                              ? theme.colorScheme.primary
+                                  .withValues(alpha: 0.12)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                             Text(
-                              dateStr,
+                              '周${_kScheduleWeekDayLabels[index]}',
                               style: TextStyle(
-                                fontSize: 10,
+                                fontWeight: isToday
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
                                 color: isToday
                                     ? theme.colorScheme.primary
-                                        .withValues(alpha: 0.8)
-                                    : tertiaryTextColor(),
+                                    : primaryTextColor(),
+                                fontSize: 13,
                               ),
                             ),
-                        ],
+                            if (dateStr.isNotEmpty)
+                              Text(
+                                dateStr,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: isToday
+                                      ? theme.colorScheme.primary
+                                          .withValues(alpha: 0.85)
+                                      : tertiaryTextColor(),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -419,21 +479,14 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
               },
               itemBuilder: (context, pageIndex) {
               final weekNumber = pageIndex + 1;
-              final weekSchedule = schedule
-                  .where((item) => item.occursInWeek(weekNumber))
-                  .toList();
               final conflictGroups =
-                  ScheduleConflict.groupOverlapping(weekSchedule);
-              final occupied = <(int, int)>{};
-              if (widget.isEditing) {
-                for (final item in weekSchedule) {
-                  for (int p = item.startUnit; p <= item.endUnit; p++) {
-                    occupied.add((item.dayIndex, p));
-                  }
-                }
-              }
+                  _conflictGroupsForWeek(schedule, weekNumber);
+              final occupied = widget.isEditing
+                  ? _occupiedSlotsForWeek(schedule, weekNumber)
+                  : const <(int, int)>{};
 
-              return SingleChildScrollView(
+              return RepaintBoundary(
+                child: SingleChildScrollView(
                 padding: EdgeInsets.only(
                   bottom: MediaQuery.paddingOf(context).bottom,
                 ),
@@ -596,14 +649,18 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                                   top: (primary.startUnit - 1) * cellHeight,
                                   width: dayCellWidth,
                                   height: cellBoxHeight,
-                                  child: InkWell(
-                                    onLongPress: widget.onEnterEditMode,
-                                    onTap: () => _handleGridCellTap(
-                                      context: context,
-                                      group: group,
-                                      primary: primary,
+                                  child: AppPressable(
+                                    pressedScale: 0.95,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(4),
+                                      onLongPress: widget.onEnterEditMode,
+                                      onTap: () => _handleGridCellTap(
+                                        context: context,
+                                        group: group,
+                                        primary: primary,
+                                      ),
+                                      child: courseBox,
                                     ),
-                                    child: courseBox,
                                   ),
                                 );
                               }
@@ -677,6 +734,7 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                     ),
                   ],
                 ),
+              ),
               );
             },
             ),

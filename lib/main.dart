@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,47 +19,112 @@ import 'package:JWHelper/app/presentation/home_screen.dart';
 import 'package:JWHelper/infrastructure/network/client.dart';
 import 'package:JWHelper/infrastructure/platform/widget_service.dart';
 import 'package:JWHelper/app/background/background_sync.dart';
+import 'package:JWHelper/app/cache/storage_cleanup_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 控制解码图片缓存上限，防止壁纸/公告/校历大图长时间堆积导致后台被杀或 OOM
+  final imageCache = PaintingBinding.instance.imageCache;
+  imageCache.maximumSize = 120;
+  imageCache.maximumSizeBytes = 48 << 20;
+
   ApiClient.onSessionExpired = SessionExpiredCoordinator.handle;
-  // Pre-warm SharedPreferences so it's ready when HomeScreen reads cache
-  SharedPreferences.getInstance();
-  // WidgetService.init() runs in background, doesn't block app launch
-  WidgetService.init();
-  // 后台轮询：注册回调并按开关状态安排/取消周期任务，失败不影响启动
+
+  // 单次快速读取本地 SharedPreferences（~4ms），同步注入主题/壁纸/课表缓存与视图模式，
+  // 让 Flutter 第 1 帧直接呈现完整主页面，彻底消除冷启动白屏、主题闪烁与列表/网格跳变。
+  SharedPreferences? initialPrefs;
+  try {
+    initialPrefs = await SharedPreferences.getInstance();
+  } catch (e) {
+    debugPrint('Preflight SharedPreferences failed: $e');
+  }
+
+  runApp(MyApp(initialPrefs: initialPrefs));
+
+  // 非首屏关键初始化延后到首帧渲染完成后的空闲窗口执行，避免阻塞冷启动主线程。
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(_initDeferredServices());
+  });
+}
+
+Future<void> _initDeferredServices() async {
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  unawaited(WidgetService.init());
   unawaited(BackgroundSync.initialize());
-  runApp(const MyApp());
+  await Future<void>.delayed(const Duration(milliseconds: 1500));
+  unawaited(StorageCleanupService.pruneStaleTempFiles());
+}
+
+/// 路由切换时自动关闭所有残留 Tooltip，防止点击入口后在新页面残留悬浮提示框。
+class _TooltipDismissNavigatorObserver extends NavigatorObserver {
+  void _dismiss() => Tooltip.dismissAllToolTips();
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _dismiss();
+    super.didPush(route, previousRoute);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _dismiss();
+    super.didPop(route, previousRoute);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _dismiss();
+    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _dismiss();
+    super.didRemove(route, previousRoute);
+  }
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, this.initialPrefs});
+
+  final SharedPreferences? initialPrefs;
 
   @override
   Widget build(BuildContext context) {
+    final prefs = initialPrefs;
+    final initialIsGrid = prefs?.getBool('is_grid_schedule') ?? false;
+
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => AuthProvider()),
-        ChangeNotifierProvider(create: (_) => AttendanceProvider()),
+        ChangeNotifierProvider(create: (_) => AuthProvider(initialPrefs: prefs)),
+        ChangeNotifierProvider(
+          create: (_) => AttendanceProvider(deferLoad: prefs != null),
+        ),
         // 考勤网页版与首页标题栏之间的操作桥（按钮在标题栏，动作在 tab 页里）
         ChangeNotifierProvider(create: (_) => AttendanceWebActions()),
-        ChangeNotifierProvider(create: (_) => ThemeProvider()),
-        ChangeNotifierProvider(create: (_) => WallpaperProvider()),
+        ChangeNotifierProvider(
+          create: (_) => ThemeProvider(initialPrefs: prefs),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => WallpaperProvider(initialPrefs: prefs),
+        ),
         ChangeNotifierProxyProvider<AuthProvider, DataProvider>(
-          create: (_) => DataProvider(),
+          create: (_) => DataProvider(initialPrefs: prefs),
           update: (_, auth, data) =>
               data!..updateUsername(auth.currentUsername),
         ),
         // 通知公告复用考勤模块的统一认证登录态，因此挂在 AttendanceProvider 之后。
         ChangeNotifierProxyProvider<AttendanceProvider, NoticeProvider>(
-          create: (_) => NoticeProvider(),
+          create: (_) => NoticeProvider(deferInit: prefs != null),
           update: (_, attendance, notice) => notice!..attachAuth(attendance),
         ),
         ChangeNotifierProxyProvider<AttendanceProvider, SchoolCalendarProvider>(
           create: (_) => SchoolCalendarProvider(),
           update: (_, attendance, calendar) => calendar!..attachAuth(attendance),
         ),
-        ChangeNotifierProvider(create: (_) => NoticeEntryStyleProvider()),
+        ChangeNotifierProvider(
+          create: (_) => NoticeEntryStyleProvider(initialPrefs: prefs),
+        ),
       ],
       child: Selector2<
           ThemeProvider,
@@ -89,10 +155,11 @@ class MyApp extends StatelessWidget {
           darkAppBar: wp.darkAppBar,
           darkCard: wp.darkCard,
         ),
-        child: const HomeScreen(),
+        child: HomeScreen(initialIsGrid: initialIsGrid),
         builder: (context, s, home) {
           return MaterialApp(
             navigatorKey: rootNavigatorKey,
+            navigatorObservers: [_TooltipDismissNavigatorObserver()],
             title: '教务小助手',
             themeMode: s.themeMode,
             theme: _buildThemeData(
@@ -188,6 +255,20 @@ class MyApp extends StatelessWidget {
         foregroundColor: Colors.white,
       ),
       dividerColor: dividerColor,
+      tooltipTheme: const TooltipThemeData(
+        waitDuration: Duration(milliseconds: 800),
+        showDuration: Duration(milliseconds: 1200),
+        triggerMode: TooltipTriggerMode.longPress,
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: ZoomPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: ZoomPageTransitionsBuilder(),
+          TargetPlatform.linux: ZoomPageTransitionsBuilder(),
+        },
+      ),
       useMaterial3: true,
     );
   }

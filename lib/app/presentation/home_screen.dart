@@ -21,15 +21,21 @@ import 'package:JWHelper/features/notice/presentation/notice_entry_button.dart';
 import 'package:JWHelper/features/notice/presentation/notice_entry_style.dart';
 import 'package:JWHelper/features/notice/presentation/notice_list_screen.dart';
 import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
+import 'package:JWHelper/features/notice/presentation/school_calendar_provider.dart';
 import 'package:JWHelper/features/progress/presentation/progress_screen.dart';
 import 'package:JWHelper/features/schedule/presentation/schedule_screen.dart';
 import 'package:JWHelper/features/schedule/presentation/widgets/schedule_wallpaper_layer.dart';
 import 'package:JWHelper/infrastructure/notifications/notification_service.dart';
 import 'package:JWHelper/infrastructure/platform/widget_permission_service.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
+import 'package:JWHelper/shared/theme/liquid_glass.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.initialIsGrid});
+
+  /// 冷启动预读的课表视图模式（列表 / 周网格），避免首帧后再切换造成跳变。
+  final bool? initialIsGrid;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -42,7 +48,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// 保留滚动位置、筛选条件与考勤 WebView，并暂停离屏动画 Ticker。
   final List<bool> _tabActivated = [true, false, false, false, false];
 
-  final ValueNotifier<bool> _isGridSchedule = ValueNotifier(false);
+  late final ValueNotifier<bool> _isGridSchedule;
   final ValueNotifier<int> _selectedWeek = ValueNotifier(1);
   final ValueNotifier<bool> _scheduleEditing = ValueNotifier(false);
   final UpdateService _updateService = UpdateService();
@@ -65,7 +71,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _initScheduleViewMode();
+    _isGridSchedule = ValueNotifier(widget.initialIsGrid ?? false);
+    if (widget.initialIsGrid == null) {
+      _initScheduleViewMode();
+    }
     _pages = [
       ScheduleScreen(
         isGridViewNotifier: _isGridSchedule,
@@ -78,7 +87,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       const GradesScreen(),
       const ProgressScreen(),
     ];
-    _updateService.init();
 
     _isGridSchedule.addListener(_onGridScheduleChanged);
     _scheduleEditing.addListener(_onScheduleEditingChanged);
@@ -86,10 +94,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _dataProvider = context.read<DataProvider>();
     _dataProvider!.addListener(_onDataChanged);
 
-    // Load cache before first frame (strictly disk-only, no network / ApiClient)
-    _loadCacheOnly();
+    // 若首帧已由 main() 同步水合课表，直接应用默认 Tab（例如考试周自动切到考试页）
+    if (_dataProvider!.scheduleLoaded) {
+      final defaultTab = HomeNavigationCoordinator.resolveDefaultTab(
+        schedule: _dataProvider!.schedule,
+        currentWeek: _dataProvider!.currentWeek,
+      );
+      if (defaultTab != _currentIndex) {
+        _currentIndex = defaultTab;
+        _tabActivated[defaultTab] = true;
+      }
+      _defaultTabApplied = true;
+    }
 
-    _sub = HomeWidget.widgetClicked.listen(_handleWidgetClick);
+    // 所有异步平台通道、自动登录、更新检查与次级缓存全部放到首帧绘制完成之后，
+    // 保证系统桌面点开 App 的首帧耗时最短。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _sub = HomeWidget.widgetClicked.listen(_handleWidgetClick);
+      _loadCacheAndBoot();
+      _scheduleDeferredPostFrameWork();
+    });
+  }
+
+  /// 延后非关键的后台初始化（更新检查、通知缓存、次级 Tab 缓存），避免与首帧抢占 CPU/IO。
+  void _scheduleDeferredPostFrameWork() {
+    Future<void>.delayed(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      final data = context.read<DataProvider>();
+      data.loadGradesFromCache();
+      data.loadProgressFromCache();
+      try {
+        unawaited(context.read<NoticeProvider>().initialize());
+      } on ProviderNotFoundException {
+        // Ignore in partial test trees.
+      }
+    });
+    Future<void>.delayed(const Duration(milliseconds: 1200), () {
+      if (!mounted) return;
+      _updateService.init();
+    });
   }
 
   Future<void> _onGridScheduleChanged() async {
@@ -97,16 +141,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await prefs.setBool('is_grid_schedule', _isGridSchedule.value);
   }
 
-  /// 纯磁盘缓存预热：只读 SharedPreferences，绝不触发网络请求。
-  void _loadCacheOnly() {
+  /// 纯磁盘缓存兜底与后续登录初始化（若 main() 已同步水合课表，此处跳过重复解码）。
+  void _loadCacheAndBoot() {
     SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
       final username = prefs.getString('username') ?? '';
-      if (username.isNotEmpty && mounted) {
+      if (username.isNotEmpty) {
         final data = context.read<DataProvider>();
         data.setUsernameDirectly(username);
-        data.loadScheduleFromCache();
-        data.loadGradesFromCache();
-        data.loadProgressFromCache();
+        if (!data.scheduleLoaded) {
+          data.loadScheduleFromCache();
+        }
       }
       _initApp();
     });
@@ -272,6 +317,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_checkNoticesInBackground());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _trimMemoryCaches(aggressive: false);
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache.clear();
+    _trimMemoryCaches(aggressive: true);
+  }
+
+  void _trimMemoryCaches({required bool aggressive}) {
+    if (!mounted) return;
+    try {
+      context.read<NoticeProvider>().trimMemory(aggressive: aggressive);
+    } on ProviderNotFoundException {
+      // Partial widget trees in tests may omit optional providers.
+    }
+    try {
+      context.read<SchoolCalendarProvider>().trimMemory(aggressive: aggressive);
+    } on ProviderNotFoundException {
+      // Partial widget trees in tests may omit optional providers.
     }
   }
 
@@ -755,9 +823,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     final isScheduleTab = _currentIndex == 0;
-    final extendAppBar = isScheduleTab && barStyle.appBarOpacity < 1.0;
-    final extendNavBar = isScheduleTab && barStyle.navBarOpacity < 1.0;
-    final showFullBleedWallpaper = extendAppBar || extendNavBar;
+    final useLiquidGlass = isAppleLiquidGlass(context);
+    final extendAppBar =
+        useLiquidGlass || (isScheduleTab && barStyle.appBarOpacity < 1.0);
+    final extendNavBar =
+        useLiquidGlass || (isScheduleTab && barStyle.navBarOpacity < 1.0);
+    final showFullBleedWallpaper =
+        isScheduleTab && (barStyle.appBarOpacity < 1.0 || barStyle.navBarOpacity < 1.0);
     final theme = Theme.of(context);
     final baseBarColor =
         theme.appBarTheme.backgroundColor ?? theme.colorScheme.surface;
@@ -782,9 +854,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             extendBodyBehindAppBar: extendAppBar,
             extendBody: extendNavBar,
             appBar: AppBar(
-              backgroundColor: isScheduleTab
-                  ? baseBarColor.withValues(alpha: barStyle.appBarOpacity)
-                  : theme.appBarTheme.backgroundColor,
+              backgroundColor: useLiquidGlass
+                  ? Colors.transparent
+                  : (isScheduleTab
+                      ? baseBarColor.withValues(alpha: barStyle.appBarOpacity)
+                      : theme.appBarTheme.backgroundColor),
+              flexibleSpace: useLiquidGlass
+                  ? LiquidGlassAppBarBackground(
+                      opacity: isScheduleTab ? barStyle.appBarOpacity : 1.0,
+                    )
+                  : null,
               surfaceTintColor: Colors.transparent,
               scrolledUnderElevation: 0,
               centerTitle: false,
@@ -792,12 +871,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                editingThisTab ? '编辑课表' : '教务小助手',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style:
-                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+              AnimatedSwitcher(
+                duration: AppMotion.fast,
+                switchInCurve: AppMotion.easeOut,
+                switchOutCurve: Curves.easeIn,
+                child: Text(
+                  editingThisTab ? '编辑课表' : '教务小助手',
+                  key: ValueKey(editingThisTab),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 17),
+                ),
               ),
               _buildAppBarSubtitle(),
             ],
@@ -832,7 +917,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         if (isGrid) {
                           if (termUnavailable) {
                             return IconButton(
-                              icon: const Icon(Icons.view_agenda, size: 20),
+                              icon: const AppIconMorph(
+                                iconKey: ValueKey('grid_icon'),
+                                child: Icon(Icons.view_agenda, size: 20),
+                              ),
                               tooltip: '切换视图',
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(
@@ -847,7 +935,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 selectedWeekNotifier: _selectedWeek,
                               ),
                               IconButton(
-                                icon: const Icon(Icons.view_agenda, size: 18),
+                                icon: const AppIconMorph(
+                                  iconKey: ValueKey('grid_icon_compact'),
+                                  child: Icon(Icons.view_agenda, size: 18),
+                                ),
                                 tooltip: '切换视图',
                                 padding: EdgeInsets.zero,
                                 visualDensity: VisualDensity.compact,
@@ -859,7 +950,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           );
                         }
                         return IconButton(
-                          icon: const Icon(Icons.view_headline),
+                          icon: const AppIconMorph(
+                            iconKey: ValueKey('list_icon'),
+                            child: Icon(Icons.view_headline),
+                          ),
                           tooltip: '切换视图',
                           onPressed: () => _isGridSchedule.value = true,
                         );
@@ -884,19 +978,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
         body: Builder(
           builder: (bodyContext) {
-            final bottomOffset = extendNavBar
-                ? MediaQuery.paddingOf(bodyContext).bottom
-                : 0.0;
+            final bodyPadding = MediaQuery.paddingOf(bodyContext);
+            final bottomOffset = extendNavBar ? bodyPadding.bottom : 0.0;
+            // iOS 液态玻璃开启全屏穿透顶/底栏，非课表 Tab 统一补齐顶部栏安全距离，
+            // 让滚动内容从玻璃底栏下方自然流过而不会被顶栏遮挡。
+            Widget wrapTab(int index, Widget page) {
+              if (!useLiquidGlass || index == 0) return page;
+              return Padding(
+                padding: EdgeInsets.only(top: bodyPadding.top),
+                child: MediaQuery.removePadding(
+                  context: bodyContext,
+                  removeTop: true,
+                  child: page,
+                ),
+              );
+            }
+
             return Stack(
               children: [
                 for (int i = 0; i < _pages.length; i++)
                   if (_tabActivated[i])
-                    TickerMode(
-                      enabled: _currentIndex == i,
-                      child: Offstage(
-                        offstage: _currentIndex != i,
-                        child: _pages[i],
-                      ),
+                    AppTabPresence(
+                      active: _currentIndex == i,
+                      child: wrapTab(i, _pages[i]),
                     ),
                 if (_isAutoLoggingIn)
                   _FloatingStatusPill(
@@ -989,50 +1093,91 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             );
           },
         ),
-        bottomNavigationBar: NavigationBar(
-          backgroundColor: isScheduleTab
-              ? baseBarColor.withValues(alpha: barStyle.navBarOpacity)
-              : null,
-          surfaceTintColor: Colors.transparent,
-          selectedIndex: _currentIndex,
-          onDestinationSelected: (index) {
-            if (index != 0 && _scheduleEditing.value) {
-              _scheduleEditing.value = false;
-            }
-            setState(() {
-              _currentIndex = index;
-              _tabActivated[index] = true;
-            });
-          },
-          elevation: 0,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.calendar_today_outlined),
-              selectedIcon: Icon(Icons.calendar_today),
-              label: '课表',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.how_to_reg_outlined),
-              selectedIcon: Icon(Icons.how_to_reg),
-              label: '考勤',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.assignment_outlined),
-              selectedIcon: Icon(Icons.assignment),
-              label: '考试',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.bar_chart_outlined),
-              selectedIcon: Icon(Icons.bar_chart),
-              label: '成绩',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.school_outlined),
-              selectedIcon: Icon(Icons.school),
-              label: '进度',
-            ),
-          ],
-        ),
+        bottomNavigationBar: useLiquidGlass
+            ? LiquidGlassFloatingNavBar(
+                selectedIndex: _currentIndex,
+                opacity: isScheduleTab ? barStyle.navBarOpacity : 1.0,
+                onDestinationSelected: (index) {
+                  if (index != 0 && _scheduleEditing.value) {
+                    _scheduleEditing.value = false;
+                  }
+                  setState(() {
+                    _currentIndex = index;
+                    _tabActivated[index] = true;
+                  });
+                },
+                items: const [
+                  LiquidGlassNavItem(
+                    icon: Icons.calendar_today_outlined,
+                    selectedIcon: Icons.calendar_today,
+                    label: '课表',
+                  ),
+                  LiquidGlassNavItem(
+                    icon: Icons.how_to_reg_outlined,
+                    selectedIcon: Icons.how_to_reg,
+                    label: '考勤',
+                  ),
+                  LiquidGlassNavItem(
+                    icon: Icons.assignment_outlined,
+                    selectedIcon: Icons.assignment,
+                    label: '考试',
+                  ),
+                  LiquidGlassNavItem(
+                    icon: Icons.bar_chart_outlined,
+                    selectedIcon: Icons.bar_chart,
+                    label: '成绩',
+                  ),
+                  LiquidGlassNavItem(
+                    icon: Icons.school_outlined,
+                    selectedIcon: Icons.school,
+                    label: '进度',
+                  ),
+                ],
+              )
+            : NavigationBar(
+                backgroundColor: isScheduleTab
+                    ? baseBarColor.withValues(alpha: barStyle.navBarOpacity)
+                    : null,
+                surfaceTintColor: Colors.transparent,
+                selectedIndex: _currentIndex,
+                onDestinationSelected: (index) {
+                  if (index != 0 && _scheduleEditing.value) {
+                    _scheduleEditing.value = false;
+                  }
+                  setState(() {
+                    _currentIndex = index;
+                    _tabActivated[index] = true;
+                  });
+                },
+                elevation: 0,
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.calendar_today_outlined),
+                    selectedIcon: Icon(Icons.calendar_today),
+                    label: '课表',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.how_to_reg_outlined),
+                    selectedIcon: Icon(Icons.how_to_reg),
+                    label: '考勤',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.assignment_outlined),
+                    selectedIcon: Icon(Icons.assignment),
+                    label: '考试',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.bar_chart_outlined),
+                    selectedIcon: Icon(Icons.bar_chart),
+                    label: '成绩',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.school_outlined),
+                    selectedIcon: Icon(Icons.school),
+                    label: '进度',
+                  ),
+                ],
+              ),
       ),
         ],
       ),
@@ -1040,48 +1185,89 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 }
 
-class _ScheduleWeekStepper extends StatelessWidget {
+class _ScheduleWeekStepper extends StatefulWidget {
   const _ScheduleWeekStepper({required this.selectedWeekNotifier});
 
   final ValueNotifier<int> selectedWeekNotifier;
 
   @override
+  State<_ScheduleWeekStepper> createState() => _ScheduleWeekStepperState();
+}
+
+class _ScheduleWeekStepperState extends State<_ScheduleWeekStepper> {
+  late int _lastWeek;
+  bool _forward = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastWeek = widget.selectedWeekNotifier.value;
+    widget.selectedWeekNotifier.addListener(_handleWeekChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ScheduleWeekStepper oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedWeekNotifier != widget.selectedWeekNotifier) {
+      oldWidget.selectedWeekNotifier.removeListener(_handleWeekChange);
+      _lastWeek = widget.selectedWeekNotifier.value;
+      widget.selectedWeekNotifier.addListener(_handleWeekChange);
+    }
+  }
+
+  void _handleWeekChange() {
+    final next = widget.selectedWeekNotifier.value;
+    if (next == _lastWeek) return;
+    setState(() {
+      _forward = next > _lastWeek;
+      _lastWeek = next;
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.selectedWeekNotifier.removeListener(_handleWeekChange);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: selectedWeekNotifier,
-      builder: (context, week, _) {
-        final primary = Theme.of(context).colorScheme.primary;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              icon: const Icon(Icons.chevron_left, size: 18),
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 26, minHeight: 32),
-              onPressed:
-                  week > 1 ? () => selectedWeekNotifier.value = week - 1 : null,
+    final week = _lastWeek;
+    final primary = Theme.of(context).colorScheme.primary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          icon: const Icon(Icons.chevron_left, size: 18),
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 26, minHeight: 32),
+          onPressed: week > 1
+              ? () => widget.selectedWeekNotifier.value = week - 1
+              : null,
+        ),
+        AppRollingSwitch(
+          valueKey: ValueKey<int>(week),
+          forward: _forward,
+          child: Text(
+            '第$week周',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: primary,
             ),
-            Text(
-              '第$week周',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: primary,
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.chevron_right, size: 18),
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 26, minHeight: 32),
-              onPressed: week < 25
-                  ? () => selectedWeekNotifier.value = week + 1
-                  : null,
-            ),
-          ],
-        );
-      },
+          ),
+        ),
+        IconButton(
+          icon: const Icon(Icons.chevron_right, size: 18),
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 26, minHeight: 32),
+          onPressed: week < 25
+              ? () => widget.selectedWeekNotifier.value = week + 1
+              : null,
+        ),
+      ],
     );
   }
 }
@@ -1103,41 +1289,49 @@ class _FloatingStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pill = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: shadowAlpha),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: child,
-    );
+    final pill = isAppleLiquidGlass(context)
+        ? LiquidGlassContainer(
+            borderRadius: BorderRadius.circular(20),
+            blurSigma: 20,
+            tintColor: backgroundColor,
+            tintAlpha: 0.72,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: child,
+          )
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: backgroundColor,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: shadowAlpha),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: child,
+          );
+
+    final interactivePill = onTap == null
+        ? pill
+        : AppPressable(
+            pressedScale: 0.96,
+            child: GestureDetector(onTap: onTap, child: pill),
+          );
 
     return Positioned(
       bottom: bottom,
       left: 0,
       right: 0,
       child: Center(
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0.0, end: 1.0),
-          duration: const Duration(milliseconds: 400),
-          curve: Curves.easeOutBack,
-          builder: (context, value, child) => Opacity(
-            opacity: value.clamp(0.0, 1.0),
-            child: Transform.translate(
-              offset: Offset(0, 20 * (1 - value)),
-              child: child,
-            ),
-          ),
-          child: onTap == null
-              ? pill
-              : GestureDetector(onTap: onTap, child: pill),
+        child: AppEntrance(
+          duration: const Duration(milliseconds: 360),
+          curve: AppMotion.springOut,
+          slideOffset: const Offset(0, 0.35),
+          beginScale: 0.92,
+          child: interactivePill,
         ),
       ),
     );

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:provider/provider.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
 import 'package:JWHelper/features/progress/domain/progress_item.dart';
@@ -13,6 +13,10 @@ class ProgressScreen extends StatefulWidget {
 
 class _ProgressScreenState extends State<ProgressScreen> {
   final Map<String, bool> _showAllMap = {};
+  bool _summaryAnimated = false;
+  bool _summaryAnimScheduled = false;
+  final Set<String> _animatedGroupIds = <String>{};
+  final Set<String> _scheduledGroupIds = <String>{};
 
   @override
   void initState() {
@@ -81,7 +85,11 @@ class _ProgressScreenState extends State<ProgressScreen> {
     );
   }
 
-  Widget _buildMetricColumn(String label, String value) {
+  Widget _buildMetricColumn(
+    String label,
+    String value, {
+    required bool animate,
+  }) {
     return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -92,8 +100,9 @@ class _ProgressScreenState extends State<ProgressScreen> {
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 4),
-          Text(
-            value,
+          AppAnimatedNumber(
+            rawText: value,
+            animate: animate,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 20,
@@ -111,7 +120,15 @@ class _ProgressScreenState extends State<ProgressScreen> {
     final earned = ProgressInfo.valueContaining(progressInfo, '已获得学分');
     final required = ProgressInfo.valueContaining(progressInfo, '要求最低学分');
 
-    return Card(
+    final shouldAnimate = !_summaryAnimated;
+    if (shouldAnimate && !_summaryAnimScheduled) {
+      _summaryAnimScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _summaryAnimated = true;
+      });
+    }
+
+    final card = Card(
       elevation: 0,
       color: theme.colorScheme.primary,
       margin: const EdgeInsets.only(bottom: 24),
@@ -122,23 +139,35 @@ class _ProgressScreenState extends State<ProgressScreen> {
           children: [
             Row(
               children: [
-                _buildMetricColumn('学位课程绩点', gpaValue),
+                _buildMetricColumn('学位课程绩点', gpaValue, animate: shouldAnimate),
                 const SizedBox(width: 16),
-                _buildMetricColumn('主修与方案外获得学分', majorExtra),
+                _buildMetricColumn(
+                  '主修与方案外获得学分',
+                  majorExtra,
+                  animate: shouldAnimate,
+                ),
               ],
             ),
             const SizedBox(height: 20),
             Row(
               children: [
-                _buildMetricColumn('已获得学分', earned),
+                _buildMetricColumn('已获得学分', earned, animate: shouldAnimate),
                 const SizedBox(width: 16),
-                _buildMetricColumn('要求最低学分', required),
+                _buildMetricColumn('要求最低学分', required, animate: shouldAnimate),
               ],
             ),
           ],
         ),
       ),
-    ).animate().fadeIn().slideY(begin: -0.2, end: 0);
+    );
+
+    if (!shouldAnimate) return card;
+    return AppEntrance(
+      duration: const Duration(milliseconds: 340),
+      slideOffset: const Offset(0, -0.08),
+      beginScale: 0.96,
+      child: card,
+    );
   }
 
   Widget _buildGroupCard(ThemeData theme, ProgressGroup group, int index) {
@@ -161,6 +190,12 @@ class _ProgressScreenState extends State<ProgressScreen> {
       }
     }
     final showUntaken = _showAllMap[group.id] == true;
+    final shouldAnimate = !_animatedGroupIds.contains(group.id);
+    if (shouldAnimate && _scheduledGroupIds.add(group.id)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _animatedGroupIds.add(group.id);
+      });
+    }
 
     final card = Card(
       elevation: 0,
@@ -187,20 +222,16 @@ class _ProgressScreenState extends State<ProgressScreen> {
             children: [
               const SizedBox(height: 12),
               if (group.name != '方案外课程' && group.required > 0) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    backgroundColor: theme.brightness == Brightness.dark
-                        ? const Color(0xFF2C2C2C)
-                        : const Color(0xFFEBEEF5),
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      progress >= 1
-                          ? const Color(0xFF67C23A)
-                          : const Color(0xFF409EFF),
-                    ),
-                    minHeight: 8,
-                  ),
+                AppAnimatedProgressBar(
+                  value: progress,
+                  animate: shouldAnimate,
+                  backgroundColor: theme.brightness == Brightness.dark
+                      ? const Color(0xFF2C2C2C)
+                      : const Color(0xFFEBEEF5),
+                  color: progress >= 1
+                      ? const Color(0xFF67C23A)
+                      : const Color(0xFF409EFF),
+                  minHeight: 8,
                 ),
                 const SizedBox(height: 8),
               ],
@@ -250,9 +281,19 @@ class _ProgressScreenState extends State<ProgressScreen> {
             else ...[
               for (final course in takenCourses) _buildCourseItem(theme, course),
               if (untakenCourses.isNotEmpty) ...[
-                if (showUntaken)
-                  for (final course in untakenCourses)
-                    _buildCourseItem(theme, course),
+                AnimatedSize(
+                  duration: AppMotion.standard,
+                  curve: AppMotion.easeOut,
+                  alignment: Alignment.topCenter,
+                  child: showUntaken
+                      ? Column(
+                          children: [
+                            for (final course in untakenCourses)
+                              _buildCourseItem(theme, course),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
                 Container(
                   decoration: BoxDecoration(
                     border: Border(
@@ -281,8 +322,15 @@ class _ProgressScreenState extends State<ProgressScreen> {
       ),
     );
 
-    if (index >= 6) return card;
-    return card.animate().fadeIn(delay: (45 * index).ms).slideX();
+    if (!shouldAnimate) return card;
+    return AppEntrance.staggered(
+      index: index,
+      maxAnimatedIndex: 8,
+      step: const Duration(milliseconds: 38),
+      duration: const Duration(milliseconds: 280),
+      slideOffset: const Offset(0.05, 0),
+      child: card,
+    );
   }
 
   @override
@@ -299,29 +347,35 @@ class _ProgressScreenState extends State<ProgressScreen> {
     );
 
     final theme = Theme.of(context);
-
-    if (progressLoading && groups.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
     final hasSummary = progressInfo.isNotEmpty;
     final totalCount = (hasSummary ? 1 : 0) + groups.length;
 
-    return RefreshIndicator(
-      onRefresh: () =>
-          context.read<DataProvider>().loadProgress(forceRefresh: true),
-      child: ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
-        itemCount: totalCount,
-        itemBuilder: (context, index) {
-          if (hasSummary && index == 0) {
-            return _buildSummaryCard(theme, progressInfo);
-          }
-          final groupIndex = hasSummary ? index - 1 : index;
-          return _buildGroupCard(theme, groups[groupIndex], groupIndex);
-        },
-      ),
+    return AnimatedSwitcher(
+      duration: AppMotion.standard,
+      switchInCurve: AppMotion.easeOut,
+      switchOutCurve: Curves.easeIn,
+      child: (progressLoading && groups.isEmpty)
+          ? const Center(
+              key: ValueKey('progress_loading'),
+              child: CircularProgressIndicator(),
+            )
+          : RefreshIndicator(
+              key: const ValueKey('progress_content'),
+              onRefresh: () =>
+                  context.read<DataProvider>().loadProgress(forceRefresh: true),
+              child: ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                itemCount: totalCount,
+                itemBuilder: (context, index) {
+                  if (hasSummary && index == 0) {
+                    return _buildSummaryCard(theme, progressInfo);
+                  }
+                  final groupIndex = hasSummary ? index - 1 : index;
+                  return _buildGroupCard(theme, groups[groupIndex], groupIndex);
+                },
+              ),
+            ),
     );
   }
 }

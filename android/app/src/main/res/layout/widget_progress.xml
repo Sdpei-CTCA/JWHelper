@@ -1,117 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true"
-    android:orientation="horizontal"
     android:background="@drawable/widget_background"
-    android:padding="8dp"
-    android:gravity="center_vertical"
-    android:baselineAligned="false">
+    android:clipToOutline="true"
+    android:orientation="vertical"
+    android:padding="12dp">
 
-    <!-- Left: GPA big text -->
+    <!-- Header: 标题 + 学分完成度百分比胶囊 -->
     <LinearLayout
-        android:layout_width="0dp"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="0.8"
-        android:orientation="vertical"
-        android:gravity="center_vertical">
-        
-        <TextView
-            android:id="@+id/tv_gpa_label"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="学位课程绩点"
-            android:textSize="12sp"
-            android:textColor="#666666"/>
-            
-        <TextView
-            android:id="@+id/tv_gpa"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="--"
-            android:textSize="28sp"
-            android:textStyle="bold"
-            android:textColor="#000000"
-            android:layout_marginTop="4dp"/>
-    </LinearLayout>
-    
-    <!-- Divider -->
-    <ImageView
-        android:layout_width="1dp"
-        android:layout_height="match_parent"
-        android:background="#E4E7ED"
-        android:layout_marginHorizontal="12dp"
-        android:layout_marginVertical="8dp"/>
-
-    <!-- Right: Details -->
-    <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1.2"
+        android:layout_marginBottom="8dp"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
-        
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="学业进度"
+            android:textColor="@color/widget_text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_progress_percent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_chip_bg"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
+            android:text="完成 --"
+            android:textColor="@color/widget_chip_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:baselineAligned="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <!-- Left Hero: GPA -->
         <LinearLayout
-             android:layout_width="0dp"
-             android:layout_height="wrap_content"
-             android:layout_weight="1"
-             android:orientation="vertical">
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="0.82"
+            android:background="@drawable/widget_inner_card"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="8dp">
+
             <TextView
+                android:id="@+id/tv_gpa_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="主修+方案"
-                android:textSize="10sp"
-                android:textColor="#666666"/>
+                android:text="学位绩点"
+                android:textColor="@color/widget_text_muted"
+                android:textSize="11sp" />
+
             <TextView
-                android:id="@+id/tv_major_extra"
+                android:id="@+id/tv_gpa"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:text="--"
-                android:textSize="16sp"
-                android:textColor="#000000"
-                android:textStyle="bold"/>
+                android:textColor="@color/widget_accent_primary"
+                android:textSize="26sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- Right: Progress Bar + 3 Credit Metrics -->
         <LinearLayout
-             android:layout_width="0dp"
-             android:layout_height="wrap_content"
-             android:layout_weight="1"
-             android:orientation="vertical">
-            <TextView
-                android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1.35"
+            android:gravity="center_vertical"
+            android:orientation="vertical">
+
+            <ProgressBar
+                android:id="@+id/pb_credits"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="7dp"
+                android:layout_marginBottom="8dp"
+                android:max="100"
+                android:progress="0"
+                android:progressDrawable="@drawable/widget_progress_bar" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="已获得"
-                android:textSize="10sp"
-                android:textColor="#666666"/>
-            <TextView
-                android:id="@+id/tv_earned"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="--"
-                android:textSize="16sp"
-                android:textColor="#000000"
-                android:textStyle="bold"/>
-        </LinearLayout>
-        
-        <LinearLayout
-             android:layout_width="0dp"
-             android:layout_height="wrap_content"
-             android:layout_weight="1"
-             android:orientation="vertical">
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="最低要求"
-                android:textSize="10sp"
-                android:textColor="#666666"/>
-            <TextView
-                android:id="@+id/tv_required"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="--"
-                android:textSize="16sp"
-                android:textColor="#000000"
-                android:textStyle="bold"/>
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="主修+方案"
+                        android:textColor="@color/widget_text_muted"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/tv_major_extra"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="--"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="已获得"
+                        android:textColor="@color/widget_text_muted"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/tv_earned"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="--"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="最低要求"
+                        android:textColor="@color/widget_text_muted"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/tv_required"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="--"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

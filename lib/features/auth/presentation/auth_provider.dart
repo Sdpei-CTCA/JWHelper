@@ -8,6 +8,23 @@ import 'package:JWHelper/features/navigation/data/menu_registry.dart';
 import 'package:JWHelper/app/cache/offline_cache_keys.dart';
 
 class AuthProvider with ChangeNotifier {
+  AuthProvider({SharedPreferences? initialPrefs}) {
+    if (initialPrefs != null) {
+      _applySavedPrefs(initialPrefs);
+    }
+  }
+
+  void _applySavedPrefs(SharedPreferences prefs) {
+    _rememberPassword = prefs.getBool('remember_password') ?? false;
+    _autoLogin = prefs.getBool('auto_login') ?? false;
+    if (_rememberPassword) {
+      _savedUsername = prefs.getString('username') ?? "";
+      if (_savedUsername.isNotEmpty) {
+        _currentUsername = _savedUsername;
+      }
+    }
+  }
+
   final AuthService _authService = AuthService();
   static const String _securePasswordKey = 'auth_saved_password';
   // flutter_secure_storage v10 起 Jetpack EncryptedSharedPreferences 已废弃,

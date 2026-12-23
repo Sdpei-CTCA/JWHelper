@@ -104,6 +104,7 @@ struct ScheduleItemData: Codable {
     let endUnit: Int
     let weekStart: Int
     let weekEnd: Int
+    let weeks: [Int]?
 
     init(
         name: String,
@@ -113,7 +114,8 @@ struct ScheduleItemData: Codable {
         startUnit: Int,
         endUnit: Int,
         weekStart: Int = 0,
-        weekEnd: Int = 0
+        weekEnd: Int = 0,
+        weeks: [Int]? = nil
     ) {
         self.name = name
         self.teacher = teacher
@@ -123,6 +125,7 @@ struct ScheduleItemData: Codable {
         self.endUnit = endUnit
         self.weekStart = weekStart
         self.weekEnd = weekEnd
+        self.weeks = weeks
     }
 
     init(from decoder: Decoder) throws {
@@ -135,6 +138,7 @@ struct ScheduleItemData: Codable {
         endUnit = try container.decodeIfPresent(Int.self, forKey: .endUnit) ?? 0
         weekStart = try container.decodeIfPresent(Int.self, forKey: .weekStart) ?? 0
         weekEnd = try container.decodeIfPresent(Int.self, forKey: .weekEnd) ?? 0
+        weeks = try container.decodeIfPresent([Int].self, forKey: .weeks)
     }
 }
 
@@ -197,8 +201,9 @@ struct ScheduleWidgetEntryView: View {
                 Text(formatDate(entry.date))
                     .font(.system(size: 18, weight: .bold))
                 Text(Config.weekday(entry.date))
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundColor(WidgetColors.accent)
+                    .widgetLiquidAccent()
             }
             Spacer()
             if let time = entry.lastUpdated {
@@ -308,6 +313,7 @@ struct ExamColumn: View {
                     Capsule()
                         .fill(accent)
                         .frame(width: 4)
+                        .widgetLiquidAccent()
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(exam.courseName)
@@ -326,8 +332,7 @@ struct ExamColumn: View {
                     Spacer(minLength: 0)
                 }
                 .padding(8)
-                .background(WidgetColors.cardBackground)
-                .cornerRadius(10)
+                .widgetGlassCard(cornerRadius: 12)
             } else {
                 Text(emptyText)
                     .font(.subheadline)
@@ -386,6 +391,7 @@ struct ScheduleColumn: View {
                     Capsule()
                         .fill(accent)
                         .frame(width: 4)
+                        .widgetLiquidAccent()
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.name)
@@ -409,8 +415,7 @@ struct ScheduleColumn: View {
                     Spacer(minLength: 0)
                 }
                 .padding(8)
-                .background(WidgetColors.cardBackground)
-                .cornerRadius(10)
+                .widgetGlassCard(cornerRadius: 12)
             } else {
                 Text("无课程")
                     .font(.subheadline)

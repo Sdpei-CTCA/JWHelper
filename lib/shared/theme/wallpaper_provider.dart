@@ -1,10 +1,19 @@
 import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:palette_generator/palette_generator.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:JWHelper/shared/theme/image_palette_extractor.dart';
 
 class WallpaperProvider with ChangeNotifier {
   static const String defaultThemeKey = 'classic_light';
+  static const double defaultScheduleFabSize = 48.0;
+  static const double minScheduleFabSize = 36.0;
+  static const double maxScheduleFabSize = 64.0;
+  static const double defaultScheduleFabOpacity = 0.72;
+  static const double minScheduleFabOpacity = 0.15;
+  static const double maxScheduleFabOpacity = 1.0;
 
   String? _wallpaperPath;
   double _opacity = 0.3;
@@ -14,6 +23,8 @@ class WallpaperProvider with ChangeNotifier {
   double _panY = 0.0; // -1.0 ~ 1.0, up/down
   double _appBarOpacity = 0.9;
   double _navBarOpacity = 0.9;
+  double _scheduleFabSize = defaultScheduleFabSize;
+  double _scheduleFabOpacity = defaultScheduleFabOpacity;
   String? _activeDefaultThemeKey = defaultThemeKey;
   Color _primaryColor = const Color(0xFF409EFF);
   Color _secondaryColor = const Color(0xFF67C23A);
@@ -35,15 +46,25 @@ class WallpaperProvider with ChangeNotifier {
   double get panY => _panY;
   double get appBarOpacity => _appBarOpacity;
   double get navBarOpacity => _navBarOpacity;
+  double get scheduleFabSize => _scheduleFabSize;
+  double get scheduleFabOpacity => _scheduleFabOpacity;
   String? get activeDefaultThemeKey => _activeDefaultThemeKey;
   Color get primaryColor => _primaryColor;
   Color get secondaryColor => _secondaryColor;
   Color get accentColor => _accentColor;
   bool get isLoaded => _isLoaded;
 
-  WallpaperProvider() {
+  WallpaperProvider({SharedPreferences? initialPrefs}) {
     _rebuildDerivedPalette();
-    _loadSettings();
+    if (initialPrefs != null) {
+      final needsPersist = _applyFromPrefs(initialPrefs);
+      if (needsPersist) {
+        _persistThemeColors(defaultThemeKey);
+      }
+      _migrateTempWallpaperIfNeeded();
+    } else {
+      _loadSettings();
+    }
   }
 
   void _rebuildDerivedPalette() {
@@ -67,8 +88,8 @@ class WallpaperProvider with ChangeNotifier {
   Color? _extractedSecondary;
   Color? _extractedAccent;
 
-  Future<void> _loadSettings() async {
-    final prefs = await SharedPreferences.getInstance();
+  bool _applyFromPrefs(SharedPreferences prefs) {
+    var shouldPersistDefault = false;
     _wallpaperPath = prefs.getString('wallpaperPath');
     _opacity = prefs.getDouble('wallpaperOpacity') ?? 0.3;
     _listCardOpacity = prefs.getDouble('listCardOpacity') ?? 1.0;
@@ -79,7 +100,13 @@ class WallpaperProvider with ChangeNotifier {
         (prefs.getDouble('scheduleAppBarOpacity') ?? 0.9).clamp(0.0, 1.0);
     _navBarOpacity =
         (prefs.getDouble('scheduleNavBarOpacity') ?? 0.9).clamp(0.0, 1.0);
-    
+    _scheduleFabSize =
+        (prefs.getDouble('scheduleFabSize') ?? defaultScheduleFabSize)
+            .clamp(minScheduleFabSize, maxScheduleFabSize);
+    _scheduleFabOpacity =
+        (prefs.getDouble('scheduleFabOpacity') ?? defaultScheduleFabOpacity)
+            .clamp(minScheduleFabOpacity, maxScheduleFabOpacity);
+
     // Load saved extracted wallpaper colors
     final extPrimary = prefs.getInt('wallpaperExtractedPrimary');
     final extSecondary = prefs.getInt('wallpaperExtractedSecondary');
@@ -87,7 +114,7 @@ class WallpaperProvider with ChangeNotifier {
     if (extPrimary != null) _extractedPrimary = Color(extPrimary);
     if (extSecondary != null) _extractedSecondary = Color(extSecondary);
     if (extAccent != null) _extractedAccent = Color(extAccent);
-    
+
     // Check if a default theme was applied
     final themeKey = prefs.getString('defaultThemeKey');
     if (_wallpaperPath == null) {
@@ -108,7 +135,7 @@ class WallpaperProvider with ChangeNotifier {
         } else {
           _applyThemeColors(defaultThemeKey);
           _activeDefaultThemeKey = defaultThemeKey;
-          await _persistThemeColors(defaultThemeKey);
+          shouldPersistDefault = true;
         }
       }
     } else {
@@ -121,22 +148,116 @@ class WallpaperProvider with ChangeNotifier {
       if (accentValue != null) _accentColor = Color(accentValue);
       _activeDefaultThemeKey = themeKey;
     }
-    
+
     _rebuildDerivedPalette();
     _isLoaded = true;
+    return shouldPersistDefault;
+  }
+
+  Future<void> _loadSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final shouldPersistDefault = _applyFromPrefs(prefs);
+    if (shouldPersistDefault) {
+      await _persistThemeColors(defaultThemeKey);
+    }
     notifyListeners();
+    await _migrateTempWallpaperIfNeeded();
+  }
+
+  /// 将相册选择的临时壁纸复制到持久化应用目录，避免被系统清理或一键清缓存误删。
+  Future<String> _persistWallpaperFile(String sourcePath) async {
+    if (kIsWeb) return sourcePath;
+    try {
+      final src = File(sourcePath);
+      if (!await src.exists()) return sourcePath;
+
+      final supportDir = await getApplicationSupportDirectory();
+      final wallpaperDir = Directory(
+        '${supportDir.path}${Platform.pathSeparator}wallpaper',
+      );
+      if (!await wallpaperDir.exists()) {
+        await wallpaperDir.create(recursive: true);
+      }
+
+      // 已在持久化壁纸目录中则无需重复拷贝
+      final normalizedSrc = src.absolute.path.replaceAll('\\', '/');
+      final normalizedDir = wallpaperDir.absolute.path.replaceAll('\\', '/');
+      if (normalizedSrc.startsWith('$normalizedDir/')) {
+        return sourcePath;
+      }
+
+      final dotIndex = sourcePath.lastIndexOf('.');
+      final rawExt = dotIndex != -1 ? sourcePath.substring(dotIndex) : '.jpg';
+      final ext = RegExp(r'^\.[a-zA-Z0-9]{1,6}$').hasMatch(rawExt)
+          ? rawExt
+          : '.jpg';
+      final destPath =
+          '${wallpaperDir.path}${Platform.pathSeparator}current_${DateTime.now().millisecondsSinceEpoch}$ext';
+
+      await src.copy(destPath);
+
+      // 清理旧的持久化壁纸文件，避免堆积占用存储
+      await for (final entity in wallpaperDir.list(followLinks: false)) {
+        if (entity is File && entity.path != destPath) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+      return destPath;
+    } catch (e) {
+      debugPrint('Persist wallpaper file failed, keeping original path: $e');
+      return sourcePath;
+    }
+  }
+
+  /// 迁移旧版本保存在临时/缓存目录中的壁纸到持久化目录。
+  Future<void> _migrateTempWallpaperIfNeeded() async {
+    if (kIsWeb) return;
+    final currentPath = _wallpaperPath;
+    if (currentPath == null || currentPath.isEmpty) return;
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final normCurrent = currentPath.replaceAll('\\', '/');
+      final normTemp = tempDir.absolute.path.replaceAll('\\', '/');
+      if (!normCurrent.startsWith('$normTemp/')) return;
+      if (!await File(currentPath).exists()) return;
+
+      final persisted = await _persistWallpaperFile(currentPath);
+      if (persisted == currentPath) return;
+      _wallpaperPath = persisted;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('wallpaperPath', persisted);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _deleteManagedWallpapers() async {
+    if (kIsWeb) return;
+    try {
+      final supportDir = await getApplicationSupportDirectory();
+      final wallpaperDir = Directory(
+        '${supportDir.path}${Platform.pathSeparator}wallpaper',
+      );
+      if (await wallpaperDir.exists()) {
+        await wallpaperDir.delete(recursive: true);
+      }
+    } catch (_) {}
   }
 
   Future<void> setWallpaper(String? path) async {
-    _wallpaperPath = path;
+    final resolvedPath =
+        path != null ? await _persistWallpaperFile(path) : null;
+    _wallpaperPath = resolvedPath;
     notifyListeners();
-    
+
     final prefs = await SharedPreferences.getInstance();
-    if (path != null) {
-      await prefs.setString('wallpaperPath', path);
-      await _extractColors(path);
+    if (resolvedPath != null) {
+      await prefs.setString('wallpaperPath', resolvedPath);
+      await _extractColors(resolvedPath);
     } else {
       await prefs.remove('wallpaperPath');
+      await _deleteManagedWallpapers();
     }
   }
 
@@ -232,6 +353,28 @@ class WallpaperProvider with ChangeNotifier {
     if (!persist) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble('scheduleNavBarOpacity', _navBarOpacity);
+  }
+
+  Future<void> setScheduleFabSize(double value, {bool persist = true}) async {
+    final next = value.clamp(minScheduleFabSize, maxScheduleFabSize);
+    if (next != _scheduleFabSize) {
+      _scheduleFabSize = next;
+      notifyListeners();
+    }
+    if (!persist) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('scheduleFabSize', _scheduleFabSize);
+  }
+
+  Future<void> setScheduleFabOpacity(double value, {bool persist = true}) async {
+    final next = value.clamp(minScheduleFabOpacity, maxScheduleFabOpacity);
+    if (next != _scheduleFabOpacity) {
+      _scheduleFabOpacity = next;
+      notifyListeners();
+    }
+    if (!persist) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('scheduleFabOpacity', _scheduleFabOpacity);
   }
 
   // ── Default themes ─────────────────────────────────────────
@@ -346,28 +489,23 @@ class WallpaperProvider with ChangeNotifier {
 
   Future<void> _extractColors(String imagePath) async {
     try {
-      final PaletteGenerator paletteGenerator =
-          await PaletteGenerator.fromImageProvider(
-        ResizeImage(FileImage(File(imagePath)), width: 200),
-        size: const Size(200, 200),
-        maximumColorCount: 20,
-      );
+      final palette = await ImagePaletteExtractor.extractFromFile(imagePath);
 
       // Extract dominant colors - swap primary/secondary for better UI fit
-      if (paletteGenerator.vibrantColor != null) {
-        _primaryColor = paletteGenerator.vibrantColor!.color;
-      } else if (paletteGenerator.lightVibrantColor != null) {
-        _primaryColor = paletteGenerator.lightVibrantColor!.color;
-      } else if (paletteGenerator.dominantColor != null) {
-        _primaryColor = paletteGenerator.dominantColor!.color;
+      if (palette.vibrant != null) {
+        _primaryColor = palette.vibrant!;
+      } else if (palette.lightVibrant != null) {
+        _primaryColor = palette.lightVibrant!;
+      } else if (palette.dominant != null) {
+        _primaryColor = palette.dominant!;
       }
-      if (paletteGenerator.dominantColor != null) {
-        _secondaryColor = paletteGenerator.dominantColor!.color;
+      if (palette.dominant != null) {
+        _secondaryColor = palette.dominant!;
       }
-      if (paletteGenerator.darkVibrantColor != null) {
-        _accentColor = paletteGenerator.darkVibrantColor!.color;
-      } else if (paletteGenerator.mutedColor != null) {
-        _accentColor = paletteGenerator.mutedColor!.color;
+      if (palette.darkVibrant != null) {
+        _accentColor = palette.darkVibrant!;
+      } else if (palette.muted != null) {
+        _accentColor = palette.muted!;
       }
 
       // Ensure colors have enough contrast
@@ -473,6 +611,7 @@ class WallpaperProvider with ChangeNotifier {
     notifyListeners();
 
     final prefs = await SharedPreferences.getInstance();
+    await _deleteManagedWallpapers();
     await Future.wait([
       prefs.remove('wallpaperPath'),
       prefs.remove('wallpaperOpacity'),

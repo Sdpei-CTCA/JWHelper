@@ -4,12 +4,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:JWHelper/app/update/update_service.dart';
 
-/// 按主机名分发的假传输层：GitHub 与 Gitee 各返回一份预设响应。
-class _RoutedAdapter implements HttpClientAdapter {
-  _RoutedAdapter({required this.githubBody, required this.giteeBody});
+/// 按请求 URL 分发的假传输层，用于验证 GitHub 直连与 gh-proxy 加速兜底。
+class _UrlAdapter implements HttpClientAdapter {
+  _UrlAdapter(this.handler);
 
-  final String githubBody;
-  final String giteeBody;
+  final ResponseBody Function(Uri uri) handler;
   final List<String> requestedUris = [];
 
   @override
@@ -19,66 +18,92 @@ class _RoutedAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requestedUris.add(options.uri.toString());
-    final body = options.uri.host.contains('github') ? githubBody : giteeBody;
-    return ResponseBody.fromString(
-      body,
-      200,
-      headers: {
-        Headers.contentTypeHeader: [Headers.jsonContentType],
-      },
-    );
+    return handler(options.uri);
   }
 
   @override
   void close({bool force = false}) {}
 }
 
+ResponseBody _jsonOk(String body) => ResponseBody.fromString(
+      body,
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  UpdateService serviceWith({required String github, required String gitee}) {
-    final dio = Dio(BaseOptions(validateStatus: (s) => s != null && s < 500));
-    dio.httpClientAdapter = _RoutedAdapter(githubBody: github, giteeBody: gitee);
-    return UpdateService(dio: dio);
-  }
-
-  // GitHub 的 assets 不是数组，会让 _parseReleaseData 内部抛 TypeError。
-  // 关键是这个异常发生在 await 之后：若 _fetchGithubRelease 不 await 它，
-  // 异常会绕过自己的 catch，让 checkUpdate 里的 Future.wait 整体失败，
-  // Gitee 那份完好的数据也被一起丢掉。
-  const brokenGithub = '{"tag_name":"v9.9.9","name":"9.9.9","assets":"boom"}';
-  const goodGitee = '{"tag_name":"v1.4.6","name":"1.4.6","body":"gitee notes",'
+  const goodGithub =
+      '{"tag_name":"v1.6.0","name":"1.6.0","body":"github notes",'
       '"assets":[{"name":"app-arm64-v8a-release.apk",'
-      '"browser_download_url":"https://gitee.com/dl/app-arm64-v8a-release.apk"}]}';
+      '"browser_download_url":"https://github.com/Sdpei-CTCA/JWHelper/releases/download/v1.6.0/app-arm64-v8a-release.apk"}]}';
 
-  test('单个平台解析失败时仍能完成检查，并采用另一平台的结果', () async {
-    final service = serviceWith(github: brokenGithub, gitee: goodGitee);
+  test('accelerateGithubUrl 自动拼接最新 gh-proxy 前缀且不重复拼接', () {
+    const raw =
+        'https://github.com/Sdpei-CTCA/JWHelper/releases/download/v1.6.0/app.apk';
+    final accelerated = UpdateService.accelerateGithubUrl(raw);
+    expect(accelerated, '${UpdateService.ghProxyPrefix}$raw');
+    expect(UpdateService.accelerateGithubUrl(accelerated), accelerated);
 
-    // 缺少 await 时这里会抛出 _parseReleaseData 内部的 TypeError。
-    final result = await service.checkUpdate();
-
-    expect(result.latestVersion, '1.4.6', reason: '应采信 Gitee 的结果');
-    expect(result.releaseNotes, 'gitee notes');
-    expect(result.downloadUrl, contains('gitee.com'));
+    const nonGithub = 'https://example.com/file.apk';
+    expect(UpdateService.accelerateGithubUrl(nonGithub), nonGithub);
   });
 
-  test('两个平台都拿不到结果时才抛错', () async {
-    const deadGithub = '{"assets":"boom"}';
-    const deadGitee = '{"assets":"boom"}';
-    final service = serviceWith(github: deadGithub, gitee: deadGitee);
+  test('仅请求 GitHub（无 Gitee）并用 gh-proxy 加速下载链接', () async {
+    final adapter = _UrlAdapter((_) => _jsonOk(goodGithub));
+    final dio = Dio(BaseOptions(validateStatus: (s) => s != null && s < 500))
+      ..httpClientAdapter = adapter;
+    final service = UpdateService(dio: dio);
+
+    final result = await service.checkUpdate();
+
+    expect(result.latestVersion, '1.6.0');
+    expect(result.releaseNotes, 'github notes');
+    expect(
+      result.downloadUrl,
+      'https://gh-proxy.org/https://github.com/Sdpei-CTCA/JWHelper/releases/download/v1.6.0/app-arm64-v8a-release.apk',
+    );
+    expect(
+      adapter.requestedUris.any((u) => u.contains('gitee')),
+      isFalse,
+      reason: '已彻底去除 Gitee 更新请求',
+    );
+  });
+
+  test('GitHub 直连失败时自动回退至 gh-proxy 加速接口', () async {
+    final adapter = _UrlAdapter((uri) {
+      if (uri.host == 'api.github.com') {
+        return _jsonOk('{"tag_name":"v9.9.9","assets":"boom"}');
+      }
+      if (uri.host == 'gh-proxy.org') {
+        return _jsonOk(goodGithub);
+      }
+      throw DioException(requestOptions: RequestOptions(path: uri.toString()));
+    });
+    final dio = Dio(BaseOptions(validateStatus: (s) => s != null && s < 500))
+      ..httpClientAdapter = adapter;
+    final service = UpdateService(dio: dio);
+
+    final result = await service.checkUpdate();
+
+    expect(result.latestVersion, '1.6.0');
+    expect(adapter.requestedUris.length, 2);
+    expect(adapter.requestedUris[0], startsWith('https://api.github.com/'));
+    expect(
+      adapter.requestedUris[1],
+      startsWith('https://gh-proxy.org/https://api.github.com/'),
+    );
+  });
+
+  test('所有 GitHub 线路均不可用时抛出异常', () async {
+    final adapter = _UrlAdapter((_) => _jsonOk('{"assets":"boom"}'));
+    final dio = Dio(BaseOptions(validateStatus: (s) => s != null && s < 500))
+      ..httpClientAdapter = adapter;
+    final service = UpdateService(dio: dio);
 
     expect(service.checkUpdate(), throwsA(isA<Exception>()));
-  });
-
-  test('两个平台都正常时取版本更高的那个', () async {
-    const goodGithub = '{"tag_name":"v1.4.5","name":"1.4.5","body":"github notes",'
-        '"assets":[{"name":"app-arm64-v8a-release.apk",'
-        '"browser_download_url":"https://github.com/dl/app-arm64-v8a-release.apk"}]}';
-    final service = serviceWith(github: goodGithub, gitee: goodGitee);
-
-    final result = await service.checkUpdate();
-
-    expect(result.latestVersion, '1.4.6');
-    expect(result.releaseNotes, 'gitee notes');
   });
 }

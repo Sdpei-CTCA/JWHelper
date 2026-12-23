@@ -3,9 +3,8 @@ import 'dart:convert';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
-import 'package:encrypt/encrypt.dart';
 import 'package:flutter/foundation.dart';
-import 'package:pointycastle/asymmetric/api.dart';
+import 'package:JWHelper/features/attendance/data/rsa_pkcs1_encrypter.dart';
 
 /// 智慧山体统一认证（SSO）会话：考勤接口所需的三个凭据。
 class SsoSession {
@@ -67,8 +66,46 @@ class SsoTokenService {
 
   bool get captchaRequired => _captchaRequired;
 
+  /// 最近一次 `verifyWebUser` JSON 响应里直接返回的令牌（`web_token` / `app_token`）。
+  String _lastWebToken = '';
+  String _lastAppToken = '';
+
   final CookieJar _cookieJar = CookieJar();
   late final Dio _dio;
+
+  /// 清空内存 Cookie 与令牌缓存，确保下次登录重新走完整 `verifyWebUser` 换取全新票据。
+  Future<void> resetSession() async {
+    _lastWebToken = '';
+    _lastAppToken = '';
+    await _cookieJar.deleteAll();
+  }
+
+  /// 从 `verifyWebUser` 响应体里提取 `web_token`（CTTICKET）与 `app_token`（APPCTTICKET）。
+  static ({String webToken, String appToken}) extractVerifyResponseTokens(
+    Map<String, dynamic> response,
+  ) {
+    String pick(dynamic map, List<String> keys) {
+      if (map is! Map) return '';
+      for (final key in keys) {
+        final raw = map[key]?.toString().trim() ?? '';
+        if (raw.isNotEmpty) return raw;
+      }
+      return '';
+    }
+
+    final data = response['data'];
+    final webToken = pick(data, const ['web_token', 'webToken', 'CTTICKET']);
+    final appToken =
+        pick(data, const ['app_token', 'appToken', 'token', 'APPCTTICKET']);
+    return (
+      webToken: webToken.isNotEmpty
+          ? webToken
+          : pick(response, const ['web_token', 'webToken']),
+      appToken: appToken.isNotEmpty
+          ? appToken
+          : pick(response, const ['app_token', 'appToken', 'token']),
+    );
+  }
 
   SsoTokenService() {
     _dio = Dio(
@@ -208,28 +245,32 @@ class SsoTokenService {
       return false;
     }
 
-    String publicKeyPem = basicInfoData['data']['publicEn'] as String;
-    publicKeyPem = publicKeyPem
-        .replaceAll('BEGIN RSA Public Key', 'BEGIN PUBLIC KEY')
-        .replaceAll('END RSA Public Key', 'END PUBLIC KEY');
-
-    final parser = RSAKeyParser();
-    final rsaPublicKey = parser.parse(publicKeyPem) as RSAPublicKey;
-    final encrypter = Encrypter(RSA(publicKey: rsaPublicKey));
+    final publicKeyPem = basicInfoData['data']['publicEn'] as String;
+    final rsaPublicKey = RsaPkcs1Encrypter.parsePublicKeyFromPem(publicKeyPem);
+    final encrypter = RsaPkcs1Encrypter(rsaPublicKey);
 
     final verifyResp = await _dio.post<String>(
       '$_ssoApiBase/verifyWebUser',
       data: {
         ..._buildLoginParams(),
-        'account': encrypter.encrypt(username).base64,
-        'password': encrypter.encrypt(password).base64,
+        'loginMode': '1',
+        'account': encrypter.encryptToBase64(username),
+        'password': encrypter.encryptToBase64(password),
       },
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
 
     final verifyData = jsonDecode(verifyResp.data ?? '{}');
-    if (verifyData['code'] == '0x000000') {
+    if (verifyData is Map<String, dynamic> &&
+        verifyData['code'] == '0x000000') {
       _captchaRequired = false;
+      final parsedTokens = extractVerifyResponseTokens(verifyData);
+      if (parsedTokens.webToken.isNotEmpty) {
+        _lastWebToken = parsedTokens.webToken;
+      }
+      if (parsedTokens.appToken.isNotEmpty) {
+        _lastAppToken = parsedTokens.appToken;
+      }
       return true;
     }
 
@@ -441,10 +482,15 @@ class SsoTokenService {
     final ssoCookies = await _cookieJar.loadForRequest(
       Uri.parse('https://sso.sdpei.edu.cn/'),
     );
+    final staticCookies = await _cookieJar.loadForRequest(
+      Uri.parse('https://static.sdpei.edu.cn/'),
+    );
 
-    final all = [...jxzCookies, ...ssoCookies];
-    final ctTicket = _findCookieValue(all, 'CTTICKET');
-    final appCtTicket = _findCookieValue(all, 'APPCTTICKET');
+    final all = [...ssoCookies, ...staticCookies, ...jxzCookies];
+    final cookieCt = _findCookieValue(all, 'CTTICKET');
+    final cookieApp = _findCookieValue(all, 'APPCTTICKET');
+    final ctTicket = _lastWebToken.isNotEmpty ? _lastWebToken : cookieCt;
+    final appCtTicket = _lastAppToken.isNotEmpty ? _lastAppToken : cookieApp;
     return (ctTicket, appCtTicket);
   }
 

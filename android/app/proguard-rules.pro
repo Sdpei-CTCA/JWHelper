@@ -5,3 +5,10 @@
 -keep class * extends androidx.room.RoomDatabase {
     <init>();
 }
+
+# Release 包移除冗余的 Android 调试级日志调用（保留 w/e 以便排查线上异常）
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

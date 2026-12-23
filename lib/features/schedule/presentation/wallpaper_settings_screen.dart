@@ -538,6 +538,124 @@ class _WallpaperSettingsScreenState extends State<WallpaperSettingsScreen> {
           onChanged: (v) => provider.setGridCardOpacity(v, persist: false),
           onChangeEnd: (v) => provider.setGridCardOpacity(v, persist: true),
         ),
+        const Divider(height: 20),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '课表更多按钮',
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '自定义课表右下角悬浮按钮的大小与不透明度',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            SizedBox(
+              width: WallpaperProvider.maxScheduleFabSize,
+              height: WallpaperProvider.maxScheduleFabSize,
+              child: Center(
+                child: Opacity(
+                  opacity: provider.scheduleFabOpacity,
+                  child: Container(
+                    width: provider.scheduleFabSize,
+                    height: provider.scheduleFabSize,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: primary.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.apps_rounded,
+                      color: theme.colorScheme.onPrimaryContainer,
+                      size: (provider.scheduleFabSize * 0.44).clamp(16.0, 28.0),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.photo_size_select_large, size: 17, color: primary),
+                const SizedBox(width: 8),
+                Text(
+                  '按钮大小',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w500),
+                ),
+              ],
+            ),
+            Text(
+              '${provider.scheduleFabSize.round()} dp',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: primary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+        _ThemedOpacitySlider(
+          color: primary,
+          value: provider.scheduleFabSize,
+          min: WallpaperProvider.minScheduleFabSize,
+          max: WallpaperProvider.maxScheduleFabSize,
+          divisions: 14,
+          onChanged: (v) => provider.setScheduleFabSize(v, persist: false),
+          onChangeEnd: (v) => provider.setScheduleFabSize(v, persist: true),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.opacity_outlined, size: 17, color: primary),
+                const SizedBox(width: 8),
+                Text(
+                  '按钮不透明度',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w500),
+                ),
+              ],
+            ),
+            Text(
+              '${(provider.scheduleFabOpacity * 100).round()}%',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: primary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+        _ThemedOpacitySlider(
+          color: primary,
+          value: provider.scheduleFabOpacity,
+          min: WallpaperProvider.minScheduleFabOpacity,
+          max: WallpaperProvider.maxScheduleFabOpacity,
+          divisions: 17,
+          onChanged: (v) => provider.setScheduleFabOpacity(v, persist: false),
+          onChangeEnd: (v) => provider.setScheduleFabOpacity(v, persist: true),
+        ),
       ],
     );
   }

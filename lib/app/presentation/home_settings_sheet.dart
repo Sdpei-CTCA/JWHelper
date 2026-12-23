@@ -3,15 +3,20 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:JWHelper/app/cache/storage_cleanup_service.dart';
 import 'package:JWHelper/app/presentation/background_sync_tiles.dart';
 import 'package:JWHelper/app/presentation/reminder_diagnostics_tile.dart';
 import 'package:JWHelper/app/presentation/widget_settings_sheet.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_account_form.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
+import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
+import 'package:JWHelper/features/notice/presentation/school_calendar_provider.dart';
 import 'package:JWHelper/features/schedule/presentation/wallpaper_settings_screen.dart';
 import 'package:JWHelper/infrastructure/notifications/notification_service.dart';
 import 'package:JWHelper/infrastructure/platform/widget_permission_service.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
+import 'package:JWHelper/shared/theme/liquid_glass.dart';
 import 'package:JWHelper/shared/theme/theme_provider.dart';
 
 /// 申请通知权限；未授权时弹出引导前往系统设置的提示框。
@@ -96,7 +101,10 @@ class HomeSettingsSheet extends StatefulWidget {
 class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
   Future<PackageInfo>? _packageInfoFuture;
   late Future<List<WidgetPermissionRequirement>> _unmetPermissionsFuture;
+  late Future<int> _tempBytesFuture;
   bool _reminderEnabled = true;
+  bool _examReminderEnabled = true;
+  bool _clearingCache = false;
 
   @override
   void initState() {
@@ -105,13 +113,81 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
       _packageInfoFuture = PackageInfo.fromPlatform();
     }
     _unmetPermissionsFuture = WidgetPermissionService.getUnmetRequirements();
+    _tempBytesFuture = StorageCleanupService.estimateTempBytes();
     _loadReminderEnabled();
   }
 
+  Future<void> _handleClearTransientCache() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      final freed = await StorageCleanupService.clearTransientStorage();
+      if (!mounted) return;
+      try {
+        context.read<NoticeProvider>().trimMemory(aggressive: true);
+      } on ProviderNotFoundException {
+        // Optional in partial widget trees.
+      }
+      try {
+        context.read<SchoolCalendarProvider>().trimMemory(aggressive: true);
+      } on ProviderNotFoundException {
+        // Optional in partial widget trees.
+      }
+      setState(() {
+        _tempBytesFuture = StorageCleanupService.estimateTempBytes();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            freed > 0
+                ? '已清理网页与临时缓存，释放 ${StorageCleanupService.formatBytes(freed)}'
+                : '已清理网页与内存缓存',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _clearingCache = false);
+      }
+    }
+  }
+
   Future<void> _loadReminderEnabled() async {
-    final enabled = await NotificationService().isEnabled;
+    final service = NotificationService();
+    final results = await Future.wait([
+      service.isEnabled,
+      service.isExamReminderEnabled,
+    ]);
     if (!mounted) return;
-    setState(() => _reminderEnabled = enabled);
+    setState(() {
+      _reminderEnabled = results[0];
+      _examReminderEnabled = results[1];
+    });
+  }
+
+  Future<void> _toggleExamReminder(bool newValue) async {
+    if (newValue) {
+      final granted = await ensureNotificationPermission(
+        context,
+        rationale: '考试提醒功能需要通知权限。请在系统设置中允许「教务小助手」发送通知。',
+      );
+      if (!granted || !mounted) return;
+    }
+
+    await NotificationService().setExamReminderEnabled(newValue);
+    if (!mounted) return;
+    setState(() => _examReminderEnabled = newValue);
+
+    if (newValue) {
+      final dataProvider = context.read<DataProvider>();
+      if (dataProvider.examsLoaded) {
+        await dataProvider.rescheduleExamReminders(force: true);
+      } else {
+        await dataProvider.loadDefaultExamsForWidget();
+      }
+    } else {
+      await NotificationService().cancelExamReminders();
+    }
   }
 
   Future<void> _toggleClassReminder(bool newValue) async {
@@ -147,6 +223,116 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
     final primaryColor = theme.colorScheme.primary;
     final screenHeight = MediaQuery.sizeOf(context).height;
 
+    final content = Column(
+      children: [
+        Container(
+          margin: const EdgeInsets.symmetric(vertical: 12),
+          width: 40,
+          height: 4,
+          decoration: BoxDecoration(
+            color: Colors.grey.withValues(alpha: 0.3),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const Text(
+          '设置与关于',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            children: [
+              _buildHeader(context, primaryColor),
+              const SizedBox(height: 20),
+              _SettingsSection(
+                icon: Icons.palette_outlined,
+                title: '外观与显示',
+                color: primaryColor,
+                children: _buildAppearanceTiles(context, primaryColor),
+              ),
+              const SizedBox(height: 18),
+              _SettingsSection(
+                icon: Icons.calendar_month_outlined,
+                title: '课表与校园',
+                color: primaryColor,
+                children: _buildScheduleTiles(context, primaryColor),
+              ),
+              const SizedBox(height: 18),
+              _SettingsSection(
+                icon: Icons.notifications_outlined,
+                title: '通知与提醒',
+                color: primaryColor,
+                children: _buildNotificationTiles(theme, primaryColor),
+              ),
+              const SizedBox(height: 18),
+              _SettingsSection(
+                icon: Icons.manage_accounts_outlined,
+                title: '账号管理',
+                color: primaryColor,
+                children: _buildAccountTiles(primaryColor),
+              ),
+              const SizedBox(height: 18),
+              _SettingsSection(
+                icon: Icons.info_outline,
+                title: '关于与反馈',
+                color: primaryColor,
+                children: _buildAboutTiles(context, primaryColor),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    widget.onLogout();
+                  },
+                  icon: const Icon(Icons.logout, color: Colors.red),
+                  label: const Text(
+                    '退出登录',
+                    style: TextStyle(
+                      color: Colors.red,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Colors.red, width: 1.5),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Center(
+                child: Text(
+                  'GPL3.0 License\nOriginal Author: Chendayday-2025\nRemake by: Sdpei-CTCA',
+                  textAlign: TextAlign.center,
+                  style:
+                      TextStyle(fontSize: 12, color: Colors.grey, height: 1.5),
+                ),
+              ),
+              const SizedBox(height: 28),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (isAppleLiquidGlass(context)) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: screenHeight * 0.85),
+        child: LiquidGlassContainer(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          blurSigma: 28,
+          tintAlpha: theme.brightness == Brightness.dark ? 0.68 : 0.76,
+          showShadow: false,
+          child: content,
+        ),
+      );
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: theme.scaffoldBackgroundColor,
@@ -155,102 +341,7 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
       constraints: BoxConstraints(
         maxHeight: screenHeight * 0.85,
       ),
-      child: Column(
-        children: [
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.grey.withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const Text(
-            '设置与关于',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              children: [
-                _buildHeader(context, primaryColor),
-                const SizedBox(height: 20),
-                _SettingsSection(
-                  icon: Icons.palette_outlined,
-                  title: '外观与显示',
-                  color: primaryColor,
-                  children: _buildAppearanceTiles(context, primaryColor),
-                ),
-                const SizedBox(height: 18),
-                _SettingsSection(
-                  icon: Icons.calendar_month_outlined,
-                  title: '课表与校园',
-                  color: primaryColor,
-                  children: _buildScheduleTiles(context, primaryColor),
-                ),
-                const SizedBox(height: 18),
-                _SettingsSection(
-                  icon: Icons.notifications_outlined,
-                  title: '通知与提醒',
-                  color: primaryColor,
-                  children: _buildNotificationTiles(theme, primaryColor),
-                ),
-                const SizedBox(height: 18),
-                _SettingsSection(
-                  icon: Icons.manage_accounts_outlined,
-                  title: '账号管理',
-                  color: primaryColor,
-                  children: _buildAccountTiles(primaryColor),
-                ),
-                const SizedBox(height: 18),
-                _SettingsSection(
-                  icon: Icons.info_outline,
-                  title: '关于与反馈',
-                  color: primaryColor,
-                  children: _buildAboutTiles(context, primaryColor),
-                ),
-                const SizedBox(height: 22),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      widget.onLogout();
-                    },
-                    icon: const Icon(Icons.logout, color: Colors.red),
-                    label: const Text(
-                      '退出登录',
-                      style: TextStyle(
-                        color: Colors.red,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Colors.red, width: 1.5),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                const Center(
-                  child: Text(
-                    'GPL3.0 License\nOriginal Author: Chendayday-2025\nRemake by: Sdpei-CTCA',
-                    textAlign: TextAlign.center,
-                    style:
-                        TextStyle(fontSize: 12, color: Colors.grey, height: 1.5),
-                  ),
-                ),
-                const SizedBox(height: 28),
-              ],
-            ),
-          ),
-        ],
-      ),
+      child: content,
     );
   }
 
@@ -258,29 +349,35 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
     return Center(
       child: Column(
         children: [
-          Container(
-            width: 68,
-            height: 68,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.1),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: Image.asset(
-                'assets/images/logo.png',
-                fit: BoxFit.cover,
-                cacheWidth:
-                    (68 * MediaQuery.devicePixelRatioOf(context)).round(),
-                errorBuilder: (context, error, stackTrace) => Container(
-                  color: primaryColor,
-                  child: const Icon(Icons.school, size: 38, color: Colors.white),
+          AppEntrance(
+            duration: const Duration(milliseconds: 360),
+            beginScale: 0.82,
+            curve: AppMotion.springOut,
+            child: Container(
+              width: 68,
+              height: 68,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.1),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Image.asset(
+                  'assets/images/logo.png',
+                  fit: BoxFit.cover,
+                  cacheWidth:
+                      (68 * MediaQuery.devicePixelRatioOf(context)).round(),
+                  errorBuilder: (context, error, stackTrace) => Container(
+                    color: primaryColor,
+                    child:
+                        const Icon(Icons.school, size: 38, color: Colors.white),
+                  ),
                 ),
               ),
             ),
@@ -457,6 +554,18 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
         onChanged: _toggleClassReminder,
       ),
       _divider(),
+      SwitchListTile(
+        secondary: Icon(Icons.event_note_outlined, color: primaryColor),
+        title: const Text('考试提醒'),
+        subtitle: const Text(
+          '考前一天 20:00 与开考前30分钟提醒',
+          style: TextStyle(fontSize: 12),
+        ),
+        value: _examReminderEnabled,
+        activeThumbColor: theme.colorScheme.secondary,
+        onChanged: _toggleExamReminder,
+      ),
+      _divider(),
       BackgroundSyncTiles(accentColor: primaryColor),
       _divider(),
       ReminderDiagnosticsTile(accentColor: primaryColor),
@@ -488,6 +597,29 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
 
   List<Widget> _buildAboutTiles(BuildContext context, Color primaryColor) {
     return [
+      FutureBuilder<int>(
+        future: _tempBytesFuture,
+        builder: (context, snapshot) {
+          final sizeText = snapshot.hasData
+              ? '当前临时文件 ${StorageCleanupService.formatBytes(snapshot.data!)}（不影响登录与课表）'
+              : '清理考勤网页缓存与临时下载文件';
+          return ListTile(
+            leading:
+                Icon(Icons.cleaning_services_outlined, color: primaryColor),
+            title: const Text('清理网页与临时缓存'),
+            subtitle: Text(sizeText, style: const TextStyle(fontSize: 12)),
+            trailing: _clearingCache
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
+            onTap: _clearingCache ? null : _handleClearTransientCache,
+          );
+        },
+      ),
+      _divider(),
       ListTile(
         leading: Icon(Icons.update, color: primaryColor),
         title: const Text('检查更新'),

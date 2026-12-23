@@ -146,4 +146,42 @@ void main() {
     expect(reloaded.appBarOpacity, closeTo(0.25, 1e-6));
     expect(reloaded.navBarOpacity, closeTo(0.8, 1e-6));
   });
+
+  test('scheduleFabSize and scheduleFabOpacity clamp, persist, and survive clearWallpaper',
+      () async {
+    final provider = WallpaperProvider();
+    await _waitLoaded(provider);
+
+    expect(
+      provider.scheduleFabSize,
+      closeTo(WallpaperProvider.defaultScheduleFabSize, 1e-6),
+    );
+    expect(
+      provider.scheduleFabOpacity,
+      closeTo(WallpaperProvider.defaultScheduleFabOpacity, 1e-6),
+    );
+
+    await provider.setScheduleFabSize(80, persist: false);
+    await provider.setScheduleFabOpacity(0.05, persist: false);
+    expect(
+      provider.scheduleFabSize,
+      closeTo(WallpaperProvider.maxScheduleFabSize, 1e-6),
+    );
+    expect(
+      provider.scheduleFabOpacity,
+      closeTo(WallpaperProvider.minScheduleFabOpacity, 1e-6),
+    );
+
+    await provider.setScheduleFabSize(56, persist: true);
+    await provider.setScheduleFabOpacity(0.55, persist: true);
+
+    final reloaded = WallpaperProvider();
+    await _waitLoaded(reloaded);
+    expect(reloaded.scheduleFabSize, closeTo(56, 1e-6));
+    expect(reloaded.scheduleFabOpacity, closeTo(0.55, 1e-6));
+
+    await reloaded.clearWallpaper();
+    expect(reloaded.scheduleFabSize, closeTo(56, 1e-6));
+    expect(reloaded.scheduleFabOpacity, closeTo(0.55, 1e-6));
+  });
 }

@@ -12,11 +12,15 @@ import 'package:JWHelper/features/attendance/data/sso_token_service.dart';
 class AttendanceProvider with ChangeNotifier {
   final SsoTokenService _ssoTokenService;
 
-  AttendanceProvider({SsoTokenService? ssoTokenService})
-      : _ssoTokenService = ssoTokenService ?? SsoTokenService() {
-    // 构造即读取本地凭据：考勤页只根据 isConfigured 决定显示绑定表单还是网页版，
-    // 若等到页面自己去触发加载，冷启动时会先判成「未配置」而卡在绑定表单上。
-    ensureLoaded();
+  AttendanceProvider({
+    SsoTokenService? ssoTokenService,
+    bool deferLoad = false,
+  }) : _ssoTokenService = ssoTokenService ?? SsoTokenService() {
+    // 构造即读取本地凭据：考勤页只根据 isConfigured 决定显示绑定表单还是网页版；
+    // 冷启动主流程传入 deferLoad=true 延后到首帧后读取 Keystore，避免阻塞首帧。
+    if (!deferLoad) {
+      ensureLoaded();
+    }
   }
 
   bool _loaded = false;
@@ -296,7 +300,7 @@ class AttendanceProvider with ChangeNotifier {
       return null;
     }
 
-    final tokenError = await _refreshSsoTokens();
+    final tokenError = await _refreshSsoTokens(clearSessionCookies: force);
     if (tokenError != null) {
       _lastError = tokenError;
       return tokenError;
@@ -306,7 +310,7 @@ class AttendanceProvider with ChangeNotifier {
     return null;
   }
 
-  Future<String?> _refreshSsoTokens() async {
+  Future<String?> _refreshSsoTokens({bool clearSessionCookies = false}) async {
     final username = _savedUsername;
     if (username.isEmpty) {
       return '尚未配置智慧考勤账号';
@@ -325,9 +329,13 @@ class AttendanceProvider with ChangeNotifier {
       return '未读取到智慧考勤密码，请到「设置 → 智慧考勤账号」重新填写';
     }
 
-    // 重新登录前先丢弃旧令牌，避免切换账号时串号。
+    // 重新登录前先丢弃旧令牌，避免切换账号时串号；强制刷新时同步清理 SSO 内存 Cookie
+    // 以触发完整 verifyWebUser，从而拿回最新 CTTICKET 与 APPCTTICKET。
     await AttendanceCredentialStore.clearTokens();
     _tokens = const AttendanceSsoTokens();
+    if (clearSessionCookies) {
+      await _ssoTokenService.resetSession();
+    }
 
     final session = await _ssoTokenService.loginAndFetchToken(
       username: username,

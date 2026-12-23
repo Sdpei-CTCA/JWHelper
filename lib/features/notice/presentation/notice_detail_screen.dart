@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:provider/provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -160,12 +160,15 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(
-          onPressed: () {
-            if (Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-            }
-          },
+        leading: TooltipVisibility(
+          visible: false,
+          child: BackButton(
+            onPressed: () {
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              }
+            },
+          ),
         ),
         title: const Text('通知详情'),
         actions: [
@@ -304,18 +307,21 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
     }
 
     final text = (block as NoticeTextBlock).text;
-    return Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: SelectableText(
-            text,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontSize: 15,
-              height: 1.75,
-            ),
+    return AppEntrance(
+      duration: const Duration(milliseconds: 220),
+      delay: Duration(milliseconds: index.clamp(0, 6) * 28),
+      slideOffset: const Offset(0, 0.03),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: SelectableText(
+          text,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontSize: 15,
+            height: 1.75,
           ),
-        )
-        .animate()
-        .fadeIn(duration: 220.ms, delay: (index.clamp(0, 6) * 30).ms);
+        ),
+      ),
+    );
   }
 
   Widget _buildError(String message) {
@@ -388,6 +394,9 @@ class _NoticeImageState extends State<NoticeImage> {
   }
 
   void _openFullscreen(Uint8List bytes) {
+    final screen = MediaQuery.sizeOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final maxCacheWidth = (screen.width * dpr * 2.0).round().clamp(1080, 2400);
     showDialog<void>(
       context: context,
       barrierColor: Colors.black,
@@ -395,7 +404,13 @@ class _NoticeImageState extends State<NoticeImage> {
         onTap: () => Navigator.of(context).pop(),
         child: InteractiveViewer(
           maxScale: 5,
-          child: Center(child: Image.memory(bytes, fit: BoxFit.contain)),
+          child: Center(
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              cacheWidth: maxCacheWidth,
+            ),
+          ),
         ),
       ),
     );
@@ -459,20 +474,24 @@ class _NoticeImageState extends State<NoticeImage> {
         final cacheWidth = (MediaQuery.sizeOf(context).width *
                 MediaQuery.devicePixelRatioOf(context))
             .round();
-        return GestureDetector(
-          onTap: () => _openFullscreen(bytes),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Image.memory(
-              bytes,
-              fit: BoxFit.fitWidth,
-              width: double.infinity,
-              cacheWidth: cacheWidth,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        return AppEntrance(
+          duration: const Duration(milliseconds: 260),
+          beginScale: 0.98,
+          child: GestureDetector(
+            onTap: () => _openFullscreen(bytes),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.memory(
+                bytes,
+                fit: BoxFit.fitWidth,
+                width: double.infinity,
+                cacheWidth: cacheWidth,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
             ),
           ),
-        ).animate().fadeIn(duration: 260.ms, curve: Curves.easeOut);
+        );
       },
     );
   }

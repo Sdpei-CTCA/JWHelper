@@ -7,6 +7,7 @@ import 'package:JWHelper/features/notice/data/merge_portal_calendar_source.dart'
 import 'package:JWHelper/features/notice/domain/school_calendar_item.dart';
 import 'package:JWHelper/features/notice/presentation/notice_web_screen.dart';
 import 'package:JWHelper/features/notice/presentation/school_calendar_provider.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
 
 /// 校历图片详情页。
 ///
@@ -142,12 +143,15 @@ class _SchoolCalendarDetailScreenState
 
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(
-          onPressed: () {
-            if (Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-            }
-          },
+        leading: TooltipVisibility(
+          visible: false,
+          child: BackButton(
+            onPressed: () {
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              }
+            },
+          ),
         ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -426,30 +430,39 @@ class _CalendarImagePageState extends State<_CalendarImagePage> {
           );
         }
 
-        return GestureDetector(
-          onDoubleTapDown: (details) => _doubleTapDetails = details,
-          onDoubleTap: _handleDoubleTap,
-          child: InteractiveViewer(
-            transformationController: _transformController,
-            minScale: 0.8,
-            maxScale: 6.0,
-            boundaryMargin: const EdgeInsets.all(24),
-            child: SizedBox.expand(
-              child: Image.memory(
-                bytes,
-                fit: BoxFit.contain,
-                gaplessPlayback: true,
-                errorBuilder: (_, __, ___) => Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('校历图片解码失败'),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: widget.onRetry,
-                        child: const Text('重试'),
-                      ),
-                    ],
+        final screen = MediaQuery.sizeOf(context);
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        final maxCacheWidth = (screen.width * dpr * 2.5).round().clamp(1200, 2600);
+
+        return AppEntrance(
+          duration: const Duration(milliseconds: 260),
+          beginScale: 0.985,
+          child: GestureDetector(
+            onDoubleTapDown: (details) => _doubleTapDetails = details,
+            onDoubleTap: _handleDoubleTap,
+            child: InteractiveViewer(
+              transformationController: _transformController,
+              minScale: 0.8,
+              maxScale: 6.0,
+              boundaryMargin: const EdgeInsets.all(24),
+              child: SizedBox.expand(
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  cacheWidth: maxCacheWidth,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) => Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('校历图片解码失败'),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: widget.onRetry,
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

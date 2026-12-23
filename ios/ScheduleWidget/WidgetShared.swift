@@ -219,6 +219,9 @@ enum WidgetDayResolver {
 
     static func isInCurrentWeek(_ item: ScheduleItemData, currentWeek: Int) -> Bool {
         if currentWeek <= 0 { return true }
+        if let weeks = item.weeks, !weeks.isEmpty {
+            return weeks.contains(currentWeek)
+        }
         if item.weekStart > 0 && item.weekEnd > 0 {
             return currentWeek >= item.weekStart && currentWeek <= item.weekEnd
         }
@@ -386,12 +389,45 @@ struct DebugBlock: View {
 }
 
 extension View {
+    /// iOS 17–26 液态玻璃小组件容器背景：采用系统超薄毛玻璃材质，在 iOS 26 透明/染色桌面下原生通透呈现。
     @ViewBuilder
     func widgetBackground(_ color: Color) -> some View {
         if #available(iOSApplicationExtension 17.0, *) {
-            self.containerBackground(for: .widget) { color }
+            self.containerBackground(for: .widget) {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    color.opacity(0.28)
+                }
+            }
         } else {
             self.background(color)
+        }
+    }
+
+    /// 液态玻璃内嵌卡片：半透明材质 + 0.75pt 镜面高光描边。
+    @ViewBuilder
+    func widgetGlassCard(cornerRadius: CGFloat = 12) -> some View {
+        if #available(iOSApplicationExtension 17.0, *) {
+            self
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+                )
+        } else {
+            self
+                .background(WidgetColors.cardBackground)
+                .cornerRadius(cornerRadius)
+        }
+    }
+
+    /// 在 iOS 18+/26 染色与液态玻璃桌面模式下突出关键视觉元素。
+    @ViewBuilder
+    func widgetLiquidAccent() -> some View {
+        if #available(iOSApplicationExtension 18.0, *) {
+            self.widgetAccentable()
+        } else {
+            self
         }
     }
 }

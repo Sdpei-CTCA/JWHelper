@@ -12,7 +12,11 @@ import 'package:JWHelper/features/schedule/domain/schedule_item.dart';
 import 'package:JWHelper/features/schedule/presentation/course_editor_sheet.dart';
 import 'package:JWHelper/features/schedule/presentation/course_move_sheet.dart';
 import 'package:JWHelper/features/schedule/presentation/widgets/jiggle.dart';
+import 'package:JWHelper/features/schedule/presentation/widgets/schedule_more_fab.dart';
 import 'package:JWHelper/features/schedule/presentation/widgets/schedule_wallpaper_layer.dart';
+import 'package:JWHelper/features/student_card/presentation/student_card_screen.dart';
+import 'package:JWHelper/shared/motion/app_motion.dart';
+import 'package:JWHelper/shared/theme/liquid_glass.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 
 part 'schedule_day_view.dart';
@@ -403,6 +407,19 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     }
   }
 
+  Widget _buildMoreFab(BuildContext context, {required bool visible}) {
+    return ScheduleMoreFab(
+      visible: visible,
+      actions: [
+        ScheduleMoreAction(
+          icon: Icons.badge_outlined,
+          label: '数字学生证',
+          onTap: () => StudentCardScreen.open(context),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -415,10 +432,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
     final fullBleed = widget.allowFullBleedWallpaper &&
         (barStyle.appBarOpacity < 1.0 || barStyle.navBarOpacity < 1.0);
-    final topInset =
-        (widget.allowFullBleedWallpaper && barStyle.appBarOpacity < 1.0)
-            ? MediaQuery.paddingOf(context).top
-            : 0.0;
+    final topInset = (widget.allowFullBleedWallpaper &&
+            (barStyle.appBarOpacity < 1.0 || isAppleLiquidGlass(context)))
+        ? MediaQuery.paddingOf(context).top
+        : 0.0;
 
     Widget withTopBarInset(Widget child) {
       if (topInset <= 0) return child;
@@ -461,50 +478,55 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       builder: (context, isEditing, _) {
         if (!isEditing && status.termUnavailable && status.termHint != null) {
           return withTopBarInset(
-            GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onLongPress: _enterEditMode,
-              child: RefreshIndicator(
-                onRefresh: () => refreshScheduleWithFeedback(
-                  context,
-                  Provider.of<DataProvider>(context, listen: false),
-                ),
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  children: [
-                    const SizedBox(height: 120),
-                    Icon(Icons.event_busy_outlined,
-                        size: 48, color: theme.colorScheme.outline),
-                    const SizedBox(height: 16),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Text(
-                        status.termHint!,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color:
-                              theme.colorScheme.onSurface.withValues(alpha: 0.7),
-                          fontSize: 15,
-                          height: 1.5,
-                        ),
-                      ),
+            Stack(
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onLongPress: _enterEditMode,
+                  child: RefreshIndicator(
+                    onRefresh: () => refreshScheduleWithFeedback(
+                      context,
+                      Provider.of<DataProvider>(context, listen: false),
                     ),
-                    const SizedBox(height: 12),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Text(
-                        '长按空白处可进入编辑模式手动添加课程',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: theme.colorScheme.onSurface
-                              .withValues(alpha: 0.45),
-                          fontSize: 12,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: [
+                        const SizedBox(height: 120),
+                        Icon(Icons.event_busy_outlined,
+                            size: 48, color: theme.colorScheme.outline),
+                        const SizedBox(height: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 32),
+                          child: Text(
+                            status.termHint!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.7),
+                              fontSize: 15,
+                              height: 1.5,
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 32),
+                          child: Text(
+                            '长按空白处可进入编辑模式手动添加课程',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.45),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
+                _buildMoreFab(context, visible: true),
+              ],
             ),
           );
         }
@@ -581,6 +603,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                         );
                       },
                     ),
+                    _buildMoreFab(context, visible: !isEditing),
                   ],
                 ),
               ),

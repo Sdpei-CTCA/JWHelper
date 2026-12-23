@@ -91,11 +91,38 @@ class UpdateService {
 
   static const String _githubLatestApi =
       'https://api.github.com/repos/Sdpei-CTCA/JWHelper/releases/latest';
-  static const String _giteeLatestApi =
-      'https://gitee.com/api/v5/repos/SpongeFun/JWHelper/releases/latest';
-  static const String _giteeReleasesPage =
-      'https://gitee.com/SpongeFun/JWHelper/releases';
+  static const String _githubReleasesPage =
+      'https://github.com/Sdpei-CTCA/JWHelper/releases';
+
+  /// 最新 gh-proxy GitHub 加速前缀（见 https://gh-proxy.com/docs/github-accelerator）。
+  static const String ghProxyPrefix = 'https://gh-proxy.org/';
+  static const String ghProxyFallbackPrefix = 'https://gh-proxy.com/';
+
   static final RegExp _versionRe = RegExp(r'(\d+)\.(\d+)\.(\d+)');
+
+  /// 为 GitHub 下载或 API 链接套上最新 gh-proxy 加速前缀，已加速链接不重复拼接。
+  static String accelerateGithubUrl(
+    String url, {
+    String prefix = ghProxyPrefix,
+  }) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return trimmed;
+    if (trimmed.startsWith(ghProxyPrefix) ||
+        trimmed.startsWith(ghProxyFallbackPrefix)) {
+      return trimmed;
+    }
+
+    final uri = Uri.tryParse(trimmed);
+    final host = uri?.host.toLowerCase() ?? '';
+    final isGithubHost = host == 'github.com' ||
+        host.endsWith('.github.com') ||
+        host == 'githubusercontent.com' ||
+        host.endsWith('.githubusercontent.com');
+    if (!isGithubHost) return trimmed;
+
+    final normalizedPrefix = prefix.endsWith('/') ? prefix : '$prefix/';
+    return '$normalizedPrefix$trimmed';
+  }
 
   final ValueNotifier<UpdateUiState> updateState =
       ValueNotifier(const UpdateUiState());
@@ -175,56 +202,42 @@ class UpdateService {
   Future<UpdateCheckResult> checkUpdate() async {
     final version = await getCurrentVersion();
 
-    final results = await Future.wait([
-      _fetchGithubRelease(),
-      _fetchGiteeRelease(),
-    ]);
-
-    final github = results[0];
-    final gitee = results[1];
-    final merged = mergeReleases(github: github, gitee: gitee);
-    final hasNew = isNewerVersion(merged.latestVersion, version);
+    final github = await _fetchGithubRelease();
+    final resolved = resolveRelease(github);
+    final hasNew = isNewerVersion(resolved.latestVersion, version);
+    final rawDownloadUrl = resolved.downloadUrl ?? _githubReleasesPage;
 
     return UpdateCheckResult(
       hasUpdate: hasNew,
-      latestVersion: merged.latestVersion,
+      latestVersion: resolved.latestVersion,
       currentVersion: version,
-      releaseNotes: merged.releaseNotes,
-      downloadUrl: merged.downloadUrl ?? _fallbackReleasePage(merged.downloadPlatform),
+      releaseNotes: resolved.releaseNotes,
+      downloadUrl: accelerateGithubUrl(rawDownloadUrl),
     );
   }
 
   Future<ParsedRelease?> _fetchGithubRelease() async {
-    try {
-      final response = await _dio.get(_githubLatestApi);
-      // 必须 await：_parseReleaseData 是异步的，不 await 的话它的异常不会进入下面的
-      // catch，而是让整个 Future.wait 失败，Gitee 的兜底结果也就一起丢了。
-      return await _parseReleaseData(
-        response.data as Map<String, dynamic>,
-        platform: ReleasePlatform.github,
-      );
-    } catch (_) {
-      return null;
+    final endpoints = <String>[
+      _githubLatestApi,
+      accelerateGithubUrl(_githubLatestApi, prefix: ghProxyPrefix),
+      accelerateGithubUrl(_githubLatestApi, prefix: ghProxyFallbackPrefix),
+    ];
+
+    for (final endpoint in endpoints) {
+      try {
+        final response = await _dio.get(endpoint);
+        final data = response.data;
+        if (data is! Map<String, dynamic>) continue;
+        final parsed = await _parseReleaseData(data);
+        if (parsed != null) return parsed;
+      } catch (_) {
+        // 当前线路不可用或返回异常结构时自动切换下一加速线路。
+      }
     }
+    return null;
   }
 
-  Future<ParsedRelease?> _fetchGiteeRelease() async {
-    try {
-      final response = await _dio.get(_giteeLatestApi);
-      // 同上：解析失败应降级为 null，交由另一平台的结果兜底。
-      return await _parseReleaseData(
-        response.data as Map<String, dynamic>,
-        platform: ReleasePlatform.gitee,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<ParsedRelease?> _parseReleaseData(
-    Map<String, dynamic> data, {
-    required ReleasePlatform platform,
-  }) async {
+  Future<ParsedRelease?> _parseReleaseData(Map<String, dynamic> data) async {
     final tag = data['tag_name'] as String?;
     final name = data['name'] as String?;
     final version =
@@ -237,17 +250,11 @@ class UpdateService {
     final releaseNotes = data['body'] as String? ?? '';
 
     return ParsedRelease(
-      platform: platform,
+      platform: ReleasePlatform.github,
       version: version,
       releaseNotes: releaseNotes,
       downloadUrl: assetUrl,
     );
-  }
-
-  String _fallbackReleasePage(ReleasePlatform platform) {
-    return platform == ReleasePlatform.gitee
-        ? _giteeReleasesPage
-        : 'https://github.com/Sdpei-CTCA/JWHelper/releases';
   }
 
   Future<void> downloadAndInstallApk({

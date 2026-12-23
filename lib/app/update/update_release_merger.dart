@@ -1,4 +1,4 @@
-enum ReleasePlatform { github, gitee }
+enum ReleasePlatform { github }
 
 class ParsedRelease {
   final ReleasePlatform platform;
@@ -7,7 +7,7 @@ class ParsedRelease {
   final String? downloadUrl;
 
   const ParsedRelease({
-    required this.platform,
+    this.platform = ReleasePlatform.github,
     required this.version,
     required this.releaseNotes,
     this.downloadUrl,
@@ -24,7 +24,7 @@ class MergedUpdateInfo {
     required this.latestVersion,
     required this.releaseNotes,
     required this.downloadUrl,
-    required this.downloadPlatform,
+    this.downloadPlatform = ReleasePlatform.github,
   });
 }
 
@@ -46,55 +46,15 @@ bool isNewerVersion(String latest, String current) {
   return compareVersions(latest, current) > 0;
 }
 
-ParsedRelease pickHigherRelease(ParsedRelease a, ParsedRelease b) {
-  final cmp = compareVersions(a.version, b.version);
-  if (cmp > 0) return a;
-  if (cmp < 0) return b;
-  return a.platform == ReleasePlatform.gitee ? a : b;
-}
-
-MergedUpdateInfo mergeReleases({
-  required ParsedRelease? github,
-  required ParsedRelease? gitee,
-}) {
-  if (github == null && gitee == null) {
-    throw Exception('GitHub 与 Gitee 均无法获取发布信息');
+MergedUpdateInfo resolveRelease(ParsedRelease? github) {
+  if (github == null) {
+    throw Exception('无法获取 GitHub 发布信息');
   }
-
-  final available = <ParsedRelease>[
-    if (github != null) github,
-    if (gitee != null) gitee,
-  ];
-
-  final highest = available.reduce(pickHigherRelease);
-
-  final ReleasePlatform downloadPlatform;
-  if (gitee != null && gitee.downloadUrl != null) {
-    if (github == null ||
-        compareVersions(gitee.version, github.version) >= 0) {
-      downloadPlatform = ReleasePlatform.gitee;
-    } else {
-      downloadPlatform = ReleasePlatform.github;
-    }
-  } else if (github != null && github.downloadUrl != null) {
-    downloadPlatform = ReleasePlatform.github;
-  } else {
-    downloadPlatform = highest.platform;
-  }
-
-  final downloadRelease = switch (downloadPlatform) {
-    ReleasePlatform.gitee => gitee!,
-    ReleasePlatform.github => github!,
-  };
-
-  final releaseNotes = highest.releaseNotes.isNotEmpty
-      ? highest.releaseNotes
-      : downloadRelease.releaseNotes;
 
   return MergedUpdateInfo(
-    latestVersion: highest.version,
-    releaseNotes: releaseNotes,
-    downloadUrl: downloadRelease.downloadUrl,
-    downloadPlatform: downloadPlatform,
+    latestVersion: github.version,
+    releaseNotes: github.releaseNotes,
+    downloadUrl: github.downloadUrl,
+    downloadPlatform: ReleasePlatform.github,
   );
 }

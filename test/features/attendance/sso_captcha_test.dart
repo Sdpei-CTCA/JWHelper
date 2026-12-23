@@ -116,4 +116,18 @@ void main() {
       expect(SsoTokenService.isCaptchaRequired({'code': '0x000000'}), isFalse);
     });
   });
+
+  group('SsoTokenService.extractVerifyResponseTokens', () {
+    test('从 verifyWebUser 响应提取 web_token 与 app_token', () {
+      final tokens = SsoTokenService.extractVerifyResponseTokens({
+        'code': '0x000000',
+        'data': {
+          'web_token': 'ct-ticket-123',
+          'app_token': 'app-ct-ticket-456',
+        },
+      });
+      expect(tokens.webToken, 'ct-ticket-123');
+      expect(tokens.appToken, 'app-ct-ticket-456');
+    });
+  });
 }

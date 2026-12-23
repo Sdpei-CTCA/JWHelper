@@ -23,8 +23,14 @@ class NoticeEntryStyleProvider extends ChangeNotifier {
   NoticeEntryFill get fill => _fill;
   bool get isLoaded => _loaded;
 
-  NoticeEntryStyleProvider() {
-    _load();
+  NoticeEntryStyleProvider({SharedPreferences? initialPrefs}) {
+    if (initialPrefs != null) {
+      _mode = _parseMode(initialPrefs.getString(_modeKey));
+      _fill = _parseFill(initialPrefs.getString(_fillKey));
+      _loaded = true;
+    } else {
+      _load();
+    }
   }
 
   Future<void> _load() async {

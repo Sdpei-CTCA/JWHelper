@@ -78,6 +78,48 @@ void main() {
     expect(selected, equals(1));
   });
 
+  testWidgets('LiquidGlassAppBarBackground and FloatingNavBar respect 0% opacity completely',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: Scaffold(
+          extendBody: true,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            flexibleSpace: const LiquidGlassAppBarBackground(opacity: 0.0),
+            title: const Text('透明顶栏'),
+          ),
+          body: const SizedBox.expand(),
+          bottomNavigationBar: LiquidGlassFloatingNavBar(
+            selectedIndex: 0,
+            opacity: 0.0,
+            onDestinationSelected: (_) {},
+            items: const [
+              LiquidGlassNavItem(
+                icon: Icons.calendar_today_outlined,
+                selectedIcon: Icons.calendar_today,
+                label: '课表',
+              ),
+              LiquidGlassNavItem(
+                icon: Icons.bar_chart_outlined,
+                selectedIcon: Icons.bar_chart,
+                label: '成绩',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 透明度设为 0% 时不渲染任何模糊/玻璃层，但标题和底栏图标仍清晰可见
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.text('透明顶栏'), findsOneWidget);
+    expect(find.text('课表'), findsOneWidget);
+    expect(find.text('成绩'), findsOneWidget);
+  });
+
   test('StorageCleanupService.formatBytes formats KB and MB cleanly', () {
     expect(StorageCleanupService.formatBytes(0), '0 KB');
     expect(StorageCleanupService.formatBytes(512 * 1024), '512 KB');

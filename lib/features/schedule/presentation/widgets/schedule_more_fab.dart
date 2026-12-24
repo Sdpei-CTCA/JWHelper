@@ -178,19 +178,28 @@ class _ScheduleMoreFabState extends State<ScheduleMoreFab>
                     isDark: isDark,
                   ),
 
-              // 右下角主悬浮按钮
+              // 右下角主悬浮按钮（iOS 原生液态玻璃直接传 opacity，避免外层 Flutter Opacity 破坏折射）
               Positioned(
                 right: rightMargin,
                 bottom: bottomMargin,
-                child: Opacity(
-                  opacity: effectiveMainOpacity.clamp(0.15, 1.0),
-                  child: _buildMainButton(
-                    context: context,
-                    size: fabSize,
-                    isGlass: isGlass,
-                    isDark: isDark,
-                  ),
-                ),
+                child: isGlass
+                    ? _buildMainButton(
+                        context: context,
+                        size: fabSize,
+                        isGlass: true,
+                        isDark: isDark,
+                        opacity: effectiveMainOpacity.clamp(0.15, 1.0),
+                      )
+                    : Opacity(
+                        opacity: effectiveMainOpacity.clamp(0.15, 1.0),
+                        child: _buildMainButton(
+                          context: context,
+                          size: fabSize,
+                          isGlass: false,
+                          isDark: isDark,
+                          opacity: 1.0,
+                        ),
+                      ),
               ),
             ],
           );
@@ -259,6 +268,8 @@ class _ScheduleMoreFabState extends State<ScheduleMoreFab>
       pill = LiquidGlassContainer(
         borderRadius: BorderRadius.circular(22),
         blurSigma: 20,
+        capsule: true,
+        interactive: true,
         tintAlpha: isDark ? 0.72 : 0.84,
         child: Material(
           color: Colors.transparent,
@@ -307,6 +318,7 @@ class _ScheduleMoreFabState extends State<ScheduleMoreFab>
     required double size,
     required bool isGlass,
     required bool isDark,
+    required double opacity,
   }) {
     final theme = Theme.of(context);
     final iconSize = (size * 0.44).clamp(16.0, 28.0);
@@ -335,8 +347,11 @@ class _ScheduleMoreFabState extends State<ScheduleMoreFab>
         child: LiquidGlassContainer(
           borderRadius: BorderRadius.circular(size / 2),
           blurSigma: 20,
+          opacity: opacity,
+          capsule: true,
+          interactive: true,
           tintColor: _isOpen ? theme.colorScheme.primary : null,
-          tintAlpha: _isOpen ? 0.85 : (isDark ? 0.65 : 0.78),
+          tintAlpha: _isOpen ? 0.85 : (isDark ? 0.55 : 0.65),
           child: SizedBox(
             width: size,
             height: size,

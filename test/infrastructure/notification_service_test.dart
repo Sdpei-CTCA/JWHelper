@@ -32,6 +32,38 @@ void main() {
       expect(body, contains('济-教学2号楼2506'));
       expect(body, contains('还有10分钟'));
       expect(body, contains('点击可进入考勤签到'));
+
+      final noRoomBody = NotificationService.buildClassReminderBody(
+        courseName: '体育保健学',
+        classroom: '   ',
+      );
+      expect(noRoomBody, isNot(contains('在  上课')));
+      expect(noRoomBody, contains('体育保健学'));
+      expect(noRoomBody, contains('还有10分钟'));
+    });
+
+    test('新通知摘要正文正确处理单条、多条与空白标题', () {
+      expect(
+        NotificationService.buildNoticeSummaryBody(
+          count: 1,
+          latestTitle: '  关于期末考试安排的通知  ',
+        ),
+        '关于期末考试安排的通知，点击查看',
+      );
+      expect(
+        NotificationService.buildNoticeSummaryBody(
+          count: 3,
+          latestTitle: '关于期末考试安排的通知',
+        ),
+        '关于期末考试安排的通知 等 3 条，点击查看',
+      );
+      expect(
+        NotificationService.buildNoticeSummaryBody(
+          count: 2,
+          latestTitle: '   ',
+        ),
+        '学校发布了 2 条新通知，点击查看',
+      );
     });
 
     test('payload 常量可被导航层识别为考勤页', () {

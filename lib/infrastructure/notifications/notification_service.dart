@@ -192,7 +192,12 @@ class NotificationService {
     required String courseName,
     required String classroom,
   }) {
-    return '$courseName 还有10分钟在 $classroom 上课，不要迟到哦！点击可进入考勤签到';
+    final name = courseName.trim().isEmpty ? '下一节课' : courseName.trim();
+    final room = classroom.trim();
+    if (room.isEmpty) {
+      return '$name 还有10分钟就要上课啦，不要迟到哦！点击可进入考勤签到';
+    }
+    return '$name 还有10分钟在 $room 上课，不要迟到哦！点击可进入考勤签到';
   }
 
   /// 计算稳定的课前提醒通知 ID（固定在 [10000, 88999] 区间，不与公告/测试通知冲突）。
@@ -212,12 +217,14 @@ class NotificationService {
     required Exam exam,
     required bool isPreDay,
   }) {
+    final name = exam.courseName.trim().isEmpty ? '考试科目' : exam.courseName.trim();
     final location = exam.location.trim().isEmpty ? '地点待定' : exam.location.trim();
-    final time = exam.time.trim().isEmpty ? '时间见考试页' : exam.time.trim();
+    final time = exam.time.trim();
+    final timePart = time.isEmpty ? '' : '（$time）';
     if (isPreDay) {
-      return '${exam.courseName} 将于明天开考（$time），地点：$location，请提前带好证件与文具，点击查看考试详情';
+      return '$name 将于明天开考$timePart，地点：$location，请提前带好证件与文具，点击查看考试详情';
     }
-    return '${exam.courseName} 还有30分钟开考，地点：$location（$time），请尽快前往考场！';
+    return '$name 还有30分钟开考，地点：$location$timePart，请尽快前往考场！';
   }
 
   /// 计算稳定的考试提醒通知 ID（固定在 [89000, 90999] 区间，不与课前/公告/测试通知冲突）。
@@ -540,8 +547,9 @@ class NotificationService {
     final now = DateTime.now();
     final horizon = now.add(const Duration(days: 14));
 
-    // 先在内存中汇总并按时间升序排列，确保 60 条上限优先覆盖最近的课程。
+    // 先在内存中汇总并按时间升序排列，同时去重（同时间同课程不重复推送），确保 48 条上限优先覆盖最近的课程。
     final candidates = <({DateTime reminderTime, ScheduleItem item})>[];
+    final dedupeKeys = <String>{};
     for (final item in schedule) {
       final startMinutes = PeriodTimeTable.periodStartMinutes(
         item.startUnit,
@@ -563,7 +571,11 @@ class NotificationService {
         );
         final reminderTime = classDateTime.subtract(const Duration(minutes: 10));
         if (reminderTime.isAfter(now) && reminderTime.isBefore(horizon)) {
-          candidates.add((reminderTime: reminderTime, item: item));
+          final key =
+              '${reminderTime.millisecondsSinceEpoch}|${item.name.trim()}|${item.classroom.trim()}';
+          if (dedupeKeys.add(key)) {
+            candidates.add((reminderTime: reminderTime, item: item));
+          }
         }
       }
     }
@@ -821,16 +833,30 @@ class NotificationService {
     }
   }
 
+  /// 新通知提醒正文构建（便于单测校验文案准确性）。
+  static String buildNoticeSummaryBody({
+    required int count,
+    String? latestTitle,
+  }) {
+    final cleanTitle = latestTitle?.trim() ?? '';
+    if (cleanTitle.isEmpty) {
+      return '学校发布了 $count 条新通知，点击查看';
+    }
+    return '$cleanTitle${count > 1 ? ' 等 $count 条' : ''}，点击查看';
+  }
+
   /// 新通知提醒：同类消息聚合成一条，带大文本展开样式，避免长标题被截断。
   Future<void> showNoticeSummary({
     required int count,
     String? latestTitle,
   }) async {
+    if (count <= 0) return;
     if (!_pluginInitialized) await init();
 
-    final body = (latestTitle == null || latestTitle.isEmpty)
-        ? '学校发布了 $count 条新通知，点击查看'
-        : '$latestTitle${count > 1 ? ' 等 $count 条' : ''}，点击查看';
+    final body = buildNoticeSummaryBody(
+      count: count,
+      latestTitle: latestTitle,
+    );
 
     await flutterLocalNotificationsPlugin.show(
       id: _noticeSummaryId,

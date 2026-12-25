@@ -10,12 +10,29 @@ import 'package:JWHelper/features/notice/data/notice_source.dart';
 import 'package:JWHelper/features/notice/domain/notice_detail.dart';
 import 'package:JWHelper/features/notice/domain/notice_item.dart';
 import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
+import 'package:JWHelper/infrastructure/notifications/notification_service.dart';
+
+class _RecordingNotificationService implements NotificationService {
+  final List<({int count, String? latestTitle})> noticeSummaries = [];
+
+  @override
+  Future<void> showNoticeSummary({
+    required int count,
+    String? latestTitle,
+  }) async {
+    noticeSummaries.add((count: count, latestTitle: latestTitle));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _FakeNoticeSource implements NoticeSource {
   final Map<String, int> imageFetchCounts = {};
   final Map<String, int> detailFetchCounts = {};
   final Map<String, Uint8List?> imageResponses = {};
   final Map<String, Completer<Uint8List?>> pendingImages = {};
+  List<NoticeItem> listResponse = const [];
 
   int defaultImageSize = 64;
 
@@ -27,7 +44,7 @@ class _FakeNoticeSource implements NoticeSource {
   }) {}
 
   @override
-  Future<List<NoticeItem>> fetchList() async => const [];
+  Future<List<NoticeItem>> fetchList() async => listResponse;
 
   @override
   Future<NoticeDetail> fetchDetail(NoticeItem item) async {
@@ -198,5 +215,91 @@ void main() {
 
     await provider.loadDetail(_item(1));
     expect(source.detailFetchCounts['notice-1'], 2);
+  });
+
+  test('pickLatestNotice 优先选取发布时间最新的非置顶新通知', () {
+    final pinnedOld = NoticeItem(
+      id: '1',
+      title: '关于智慧考勤系统升级的通知',
+      url: 'https://pubinfo.sdpei.edu.cn/1',
+      publishedAt: DateTime(2026, 9, 1),
+      isPinned: true,
+    );
+    final newerNotice = NoticeItem(
+      id: '2',
+      title: '关于2026年期末考试安排的最新通知',
+      url: 'https://pubinfo.sdpei.edu.cn/2',
+      publishedAt: DateTime(2026, 12, 25, 10, 0),
+      isPinned: false,
+    );
+    final olderNotice = NoticeItem(
+      id: '3',
+      title: '关于体育馆维护的通知',
+      url: 'https://pubinfo.sdpei.edu.cn/3',
+      publishedAt: DateTime(2026, 12, 20, 9, 0),
+      isPinned: false,
+    );
+
+    final picked = NoticeProvider.pickLatestNotice([
+      pinnedOld,
+      olderNotice,
+      newerNotice,
+    ]);
+    expect(picked?.id, '2');
+    expect(picked?.title, '关于2026年期末考试安排的最新通知');
+  });
+
+  test('静默刷新发现新通知时推送真正的新通知标题，而不是置顶首条标题', () async {
+    final source = _FakeNoticeSource();
+    final notifications = _RecordingNotificationService();
+    final auth = AttendanceProvider(ssoTokenService: _FakeSsoTokenService());
+    await auth.saveCredentials(
+      username: '20230001',
+      password: 'password',
+    );
+
+    final pinnedFirst = NoticeItem(
+      id: 'pinned-1',
+      title: '关于智慧考勤系统升级的通知',
+      url: 'https://pubinfo.sdpei.edu.cn/pinned-1',
+      publishedAt: DateTime(2026, 9, 1),
+      isPinned: true,
+    );
+    final oldNormal = NoticeItem(
+      id: 'normal-1',
+      title: '旧普通通知',
+      url: 'https://pubinfo.sdpei.edu.cn/normal-1',
+      publishedAt: DateTime(2026, 12, 1),
+    );
+    source.listResponse = [pinnedFirst, oldNormal];
+
+    final provider = NoticeProvider(
+      source: source,
+      notifications: notifications,
+      deferInit: true,
+    );
+    provider.attachAuth(auth);
+    await provider.initialize();
+    // 首次建立基线，不推送通知
+    expect(notifications.noticeSummaries, isEmpty);
+
+    // 学校新发 1 条普通通知，位于置顶公告下方
+    final newlyPublished = NoticeItem(
+      id: 'normal-2',
+      title: '关于元旦放假调休安排的通知',
+      url: 'https://pubinfo.sdpei.edu.cn/normal-2',
+      publishedAt: DateTime(2026, 12, 25, 14, 0),
+    );
+    source.listResponse = [pinnedFirst, newlyPublished, oldNormal];
+
+    await provider.refresh(silent: true);
+
+    expect(notifications.noticeSummaries.length, 1);
+    expect(notifications.noticeSummaries.first.count, 1);
+    expect(
+      notifications.noticeSummaries.first.latestTitle,
+      '关于元旦放假调休安排的通知',
+      reason: '必须展示新发布通知的标题，绝不能展示置顶旧公告标题',
+    );
   });
 }

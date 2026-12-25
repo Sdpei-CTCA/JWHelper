@@ -184,6 +184,37 @@ class NoticeProvider with ChangeNotifier {
     }
   }
 
+  /// 从本次新到达的通知列表中选出真正最新的那一条，用于推送通知标题。
+  ///
+  /// 避免直接取整张列表的 `fetched.first`（通常为长期置顶的旧公告），
+  /// 优先按发布时间 `publishedAt` 倒序选取，其次优先非置顶项。
+  static NoticeItem? pickLatestNotice(List<NoticeItem> freshItems) {
+    if (freshItems.isEmpty) return null;
+    NoticeItem best = freshItems.first;
+    for (var i = 1; i < freshItems.length; i++) {
+      final candidate = freshItems[i];
+      final bestTime = best.publishedAt;
+      final candidateTime = candidate.publishedAt;
+      if (candidateTime != null && bestTime != null) {
+        if (candidateTime.isAfter(bestTime)) {
+          best = candidate;
+        } else if (candidateTime.isAtSameMomentAs(bestTime) &&
+            best.isPinned &&
+            !candidate.isPinned) {
+          best = candidate;
+        }
+      } else if (candidateTime != null && bestTime == null) {
+        best = candidate;
+      } else if (candidateTime == null &&
+          bestTime == null &&
+          best.isPinned &&
+          !candidate.isPinned) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
   /// 下拉刷新 / 首次加载。
   ///
   /// [silent] 为 true 时不显示整页 loading、不弹错误条（用于后台检查）。
@@ -207,11 +238,11 @@ class NoticeProvider with ChangeNotifier {
       _diagnostics =
           source is PubinfoNoticeSource ? source.lastDiagnostics : '';
 
-      final isFirstRun = _knownIds.isEmpty && _items.isEmpty;
-      final freshIds = fetched
-          .map((e) => e.id)
-          .where((id) => !_knownIds.contains(id))
-          .toSet();
+      // 只要 _knownIds 为空即视为首次建立基线，避免把历史列表全部当新通知推送。
+      final isBaselineSync = _knownIds.isEmpty;
+      final freshItems = fetched
+          .where((e) => !_knownIds.contains(e.id))
+          .toList(growable: false);
 
       _items = _applyReadFlags(fetched);
       _hasLoaded = true;
@@ -231,9 +262,10 @@ class NoticeProvider with ChangeNotifier {
       await _store.saveKnownIds(_username, _knownIds);
       await _store.saveLastCheckAt(DateTime.now());
 
-      // 首次安装时把当前全部通知视为「已见过」，避免一进来就弹一堆提醒。
-      if (!isFirstRun && freshIds.isNotEmpty && silent) {
-        await _maybeNotify(freshIds.length, fetched.first.title);
+      // 首次建立基线时不弹提醒；有新通知时推送真正最新那一条的标题而非置顶首条。
+      if (!isBaselineSync && freshItems.isNotEmpty && silent) {
+        final latest = pickLatestNotice(freshItems);
+        await _maybeNotify(freshItems.length, latest?.title ?? '');
       }
     } on NoticeException catch (e) {
       _captureSourceDiagnostics();

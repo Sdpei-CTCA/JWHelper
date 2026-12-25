@@ -13,10 +13,18 @@ import UIKit
     GeneratedPluginRegistrant.register(with: self)
 
     if let registrar = self.registrar(forPlugin: "NativeLiquidGlassPlugin") {
-      let factory = NativeLiquidGlassViewFactory(messenger: registrar.messenger())
+      let messenger = registrar.messenger()
       registrar.register(
-        factory,
+        NativeLiquidGlassViewFactory(messenger: messenger),
         withId: "edu.sdpei.JWSystem/native_liquid_glass"
+      )
+      registrar.register(
+        NativeLiquidTabBarViewFactory(messenger: messenger),
+        withId: "edu.sdpei.JWSystem/native_liquid_tab_bar"
+      )
+      registrar.register(
+        NativeLiquidButtonViewFactory(messenger: messenger),
+        withId: "edu.sdpei.JWSystem/native_liquid_button"
       )
     }
 
@@ -24,8 +32,19 @@ import UIKit
   }
 }
 
-/// 透传全部触摸事件给 Flutter 层的容器，避免原生玻璃背景拦截按钮与滚动手势；
-/// 并在布局变化时同步更新旧版 iOS 胶囊圆角。
+private func parseArgbColor(_ argbNumber: NSNumber?) -> UIColor? {
+  guard let number = argbNumber else { return nil }
+  let value = number.uint32Value
+  let a = CGFloat((value >> 24) & 0xFF) / 255.0
+  let r = CGFloat((value >> 16) & 0xFF) / 255.0
+  let g = CGFloat((value >> 8) & 0xFF) / 255.0
+  let b = CGFloat(value & 0xFF) / 255.0
+  return UIColor(red: r, green: g, blue: b, alpha: a)
+}
+
+// MARK: - 1. Native Liquid Glass Surface (UIVisualEffectView + UIGlassEffect)
+
+/// 透传全部触摸事件给 Flutter 层的容器，避免原生玻璃背景拦截按钮与滚动手势。
 private final class PassThroughGlassHostView: UIView {
   var onLayout: (() -> Void)?
 
@@ -65,11 +84,10 @@ private final class NativeLiquidGlassViewFactory: NSObject, FlutterPlatformViewF
   }
 }
 
-/// iOS 原生液态玻璃视图：
-/// - iOS 26+（Xcode 26 SDK 编译）：使用真正的 `UIGlassEffect`（`.clear` / `.regular`）+ `UICornerConfiguration`，
-///   全程保持 `effectView.alpha = 1.0`（遵循 Apple UIKit 规范，不触发离屏渲染破坏折射），
-///   通过切换 `.clear`/`.regular` 材质与动态 `tintColor` 平滑响应 0%–100% 透明度设置；
-/// - iOS 15–18 或旧版 Xcode 兜底：使用原生 `UIBlurEffect` 材质梯度 + 动态着色。
+/// 纯净原生 iOS 26 `UIGlassEffect` 液态玻璃背景视图：
+/// - iOS 26+ 默认不叠加重度不透明 tint，完整保留系统原生光学折射、色散与镜面高光；
+/// - 0% 不透明度直接隐藏，1%–49% 切至 `.clear` 高通透玻璃，50%–100% 切至 `.regular`；
+/// - iOS 15–18 自动回退系统原生 `UIBlurEffect` 材质梯度。
 private final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
   private let hostView: PassThroughGlassHostView
   private let effectView: UIVisualEffectView
@@ -147,11 +165,10 @@ private final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView
     let topRight = CGFloat((args["topRight"] as? NSNumber)?.doubleValue ?? 0.0)
     let bottomLeft = CGFloat((args["bottomLeft"] as? NSNumber)?.doubleValue ?? 0.0)
     let bottomRight = CGFloat((args["bottomRight"] as? NSNumber)?.doubleValue ?? 0.0)
-    let tintColor = parseColor(args["tintArgb"] as? NSNumber)
+    let tintColor = parseArgbColor(args["tintArgb"] as? NSNumber)
 
     effectView.overrideUserInterfaceStyle = isDark ? .dark : .light
 
-    // 完全透明时直接隐藏原生玻璃层，避免保留任何残留磨砂边界
     if opacity <= 0.005 {
       effectView.isHidden = true
       effectView.effect = nil
@@ -169,7 +186,6 @@ private final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView
       } else if styleName == "regular" {
         glassStyle = .regular
       } else {
-        // auto: 透明度较低时切到高通透 .clear 液态玻璃，较高时切到 .regular
         glassStyle = opacity < 0.50 ? .clear : .regular
       }
 
@@ -197,7 +213,6 @@ private final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView
     }
     #endif
 
-    // iOS 15–18 或旧版 Xcode 编译时的原生 UIBlurEffect 材质梯度回退
     let blurStyle: UIBlurEffect.Style
     if opacity < 0.35 {
       blurStyle = isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight
@@ -239,14 +254,327 @@ private final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView
       effectView.layer.cornerRadius = 0
     }
   }
+}
 
-  private func parseColor(_ argbNumber: NSNumber?) -> UIColor? {
-    guard let number = argbNumber else { return nil }
-    let value = number.uint32Value
-    let a = CGFloat((value >> 24) & 0xFF) / 255.0
-    let r = CGFloat((value >> 16) & 0xFF) / 255.0
-    let g = CGFloat((value >> 8) & 0xFF) / 255.0
-    let b = CGFloat(value & 0xFF) / 255.0
-    return UIColor(red: r, green: g, blue: b, alpha: a)
+// MARK: - 2. Native iOS 26 Liquid Glass UITabBar
+
+private final class NativeLiquidTabBarViewFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+
+  init(messenger: FlutterBinaryMessenger) {
+    self.messenger = messenger
+    super.init()
+  }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    return FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(
+    withFrame frame: CGRect,
+    viewIdentifier viewId: Int64,
+    arguments args: Any?
+  ) -> FlutterPlatformView {
+    return NativeLiquidTabBarPlatformView(
+      frame: frame,
+      viewIdentifier: viewId,
+      arguments: args as? [String: Any],
+      messenger: messenger
+    )
+  }
+}
+
+/// 真正的原生 UIKit `UITabBar`：
+/// 在 iOS 26+ 上自动呈现系统级悬浮液态玻璃胶囊、原生 SF Symbols 图标、
+/// 实时跟手液态折射放大透镜与系统弹簧动效，不再由 Flutter 模拟绘制。
+private final class NativeLiquidTabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
+  private let containerView: UIView
+  private let tabBar: UITabBar
+  private let channel: FlutterMethodChannel
+  private var lastItemsSignature: String = ""
+
+  init(
+    frame: CGRect,
+    viewIdentifier viewId: Int64,
+    arguments: [String: Any]?,
+    messenger: FlutterBinaryMessenger
+  ) {
+    containerView = UIView(frame: frame)
+    containerView.backgroundColor = .clear
+    containerView.isOpaque = false
+
+    tabBar = UITabBar(frame: .zero)
+    tabBar.translatesAutoresizingMaskIntoConstraints = false
+    containerView.addSubview(tabBar)
+
+    NSLayoutConstraint.activate([
+      tabBar.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+      tabBar.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+      tabBar.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+    ])
+
+    channel = FlutterMethodChannel(
+      name: "edu.sdpei.JWSystem/native_liquid_tab_bar_\(viewId)",
+      binaryMessenger: messenger
+    )
+
+    super.init()
+    tabBar.delegate = self
+
+    apply(args: arguments ?? [:])
+
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      if call.method == "update", let args = call.arguments as? [String: Any] {
+        self.apply(args: args)
+      }
+      result(nil)
+    }
+  }
+
+  deinit {
+    tabBar.delegate = nil
+    channel.setMethodCallHandler(nil)
+  }
+
+  func view() -> UIView {
+    return containerView
+  }
+
+  func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+    channel.invokeMethod("onTabSelected", arguments: ["index": item.tag])
+  }
+
+  private func apply(args: [String: Any]) {
+    let isDark = (args["isDark"] as? Bool) ?? false
+    let selectedIndex = (args["selectedIndex"] as? NSNumber)?.intValue ?? 0
+    let tintColor = parseArgbColor(args["tintArgb"] as? NSNumber) ?? .systemBlue
+    let rawOpacity = (args["opacity"] as? NSNumber)?.doubleValue ?? 1.0
+    let opacity = min(max(rawOpacity, 0.0), 1.0)
+
+    containerView.overrideUserInterfaceStyle = isDark ? .dark : .light
+    tabBar.overrideUserInterfaceStyle = isDark ? .dark : .light
+    tabBar.tintColor = tintColor
+
+    if let rawItems = args["items"] as? [[String: Any]] {
+      let sig = rawItems.map {
+        "\($0["label"] ?? "")|\($0["symbol"] ?? "")|\($0["selectedSymbol"] ?? "")"
+      }.joined(separator: ";")
+      if sig != lastItemsSignature {
+        lastItemsSignature = sig
+        let items = rawItems.enumerated().map { index, dict -> UITabBarItem in
+          let title = (dict["label"] as? String) ?? ""
+          let symbol = (dict["symbol"] as? String) ?? "circle"
+          let selectedSymbol = (dict["selectedSymbol"] as? String) ?? symbol
+          let image = UIImage(systemName: symbol)
+          let selectedImage = UIImage(systemName: selectedSymbol) ?? image
+          let item = UITabBarItem(title: title, image: image, selectedImage: selectedImage)
+          item.tag = index
+          return item
+        }
+        tabBar.setItems(items, animated: false)
+      }
+    }
+
+    if let items = tabBar.items, selectedIndex >= 0, selectedIndex < items.count {
+      if tabBar.selectedItem !== items[selectedIndex] {
+        tabBar.selectedItem = items[selectedIndex]
+      }
+    }
+
+    // 重要：iOS 26 上切勿覆盖 standardAppearance.backgroundColor，否则会破坏系统原生液态玻璃！
+    // 仅当用户主动调为 0% 全透明时使用透明背景外观；其余情况全部交给 iOS 26 原生 Liquid Glass。
+    if opacity <= 0.005 {
+      let transparent = UITabBarAppearance()
+      transparent.configureWithTransparentBackground()
+      tabBar.standardAppearance = transparent
+      if #available(iOS 15.0, *) {
+        tabBar.scrollEdgeAppearance = transparent
+      }
+    } else {
+      #if compiler(>=6.2)
+      if #available(iOS 26.0, *) {
+        let defaultAppearance = UITabBarAppearance()
+        defaultAppearance.configureWithDefaultBackground()
+        tabBar.standardAppearance = defaultAppearance
+        tabBar.scrollEdgeAppearance = nil
+        return
+      }
+      #endif
+      let appearance = UITabBarAppearance()
+      appearance.configureWithDefaultBackground()
+      tabBar.standardAppearance = appearance
+      if #available(iOS 15.0, *) {
+        tabBar.scrollEdgeAppearance = appearance
+      }
+    }
+  }
+}
+
+// MARK: - 3. Native iOS 26 Liquid Glass UIButton (.glass() / .prominentGlass())
+
+private final class NativeLiquidButtonViewFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+
+  init(messenger: FlutterBinaryMessenger) {
+    self.messenger = messenger
+    super.init()
+  }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    return FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(
+    withFrame frame: CGRect,
+    viewIdentifier viewId: Int64,
+    arguments args: Any?
+  ) -> FlutterPlatformView {
+    return NativeLiquidButtonPlatformView(
+      frame: frame,
+      viewIdentifier: viewId,
+      arguments: args as? [String: Any],
+      messenger: messenger
+    )
+  }
+}
+
+/// 真正的原生 iOS 26 `UIButton.Configuration.glass()` / `.prominentGlass()` 按钮，
+/// 用于课表右下角「更多功能」悬浮按钮与扇形弹出的功能胶囊按钮。
+private final class NativeLiquidButtonPlatformView: NSObject, FlutterPlatformView {
+  private let containerView: UIView
+  private let button: UIButton
+  private let channel: FlutterMethodChannel
+
+  init(
+    frame: CGRect,
+    viewIdentifier viewId: Int64,
+    arguments: [String: Any]?,
+    messenger: FlutterBinaryMessenger
+  ) {
+    containerView = UIView(frame: frame)
+    containerView.backgroundColor = .clear
+    containerView.isOpaque = false
+
+    button = UIButton(type: .system)
+    button.translatesAutoresizingMaskIntoConstraints = false
+    containerView.addSubview(button)
+
+    NSLayoutConstraint.activate([
+      button.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+      button.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+      button.topAnchor.constraint(equalTo: containerView.topAnchor),
+      button.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+    ])
+
+    channel = FlutterMethodChannel(
+      name: "edu.sdpei.JWSystem/native_liquid_button_\(viewId)",
+      binaryMessenger: messenger
+    )
+
+    super.init()
+
+    button.addTarget(self, action: #selector(handleTap), for: .touchUpInside)
+    apply(args: arguments ?? [:])
+
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      if call.method == "update", let args = call.arguments as? [String: Any] {
+        self.apply(args: args)
+      }
+      result(nil)
+    }
+  }
+
+  deinit {
+    channel.setMethodCallHandler(nil)
+  }
+
+  func view() -> UIView {
+    return containerView
+  }
+
+  @objc private func handleTap() {
+    channel.invokeMethod("onTap", arguments: nil)
+  }
+
+  private func apply(args: [String: Any]) {
+    let isDark = (args["isDark"] as? Bool) ?? false
+    let title = (args["title"] as? String) ?? ""
+    let symbol = (args["symbol"] as? String) ?? "square.grid.2x2.fill"
+    let iconSize = CGFloat((args["iconSize"] as? NSNumber)?.doubleValue ?? 18.0)
+    let prominent = (args["prominent"] as? Bool) ?? false
+    let clearStyle = (args["clearStyle"] as? Bool) ?? false
+    let tintColor = parseArgbColor(args["tintArgb"] as? NSNumber)
+    let fgColor = parseArgbColor(args["foregroundArgb"] as? NSNumber)
+
+    containerView.overrideUserInterfaceStyle = isDark ? .dark : .light
+    button.overrideUserInterfaceStyle = isDark ? .dark : .light
+
+    let symbolConfig = UIImage.SymbolConfiguration(pointSize: iconSize, weight: .semibold)
+    let image = UIImage(systemName: symbol, withConfiguration: symbolConfig)
+
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      var config: UIButton.Configuration
+      if prominent {
+        config = UIButton.Configuration.prominentGlass()
+        if let tint = tintColor {
+          config.baseBackgroundColor = tint
+        }
+      } else if clearStyle {
+        config = UIButton.Configuration.clearGlass()
+      } else {
+        config = UIButton.Configuration.glass()
+      }
+      config.cornerStyle = .capsule
+      config.image = image
+      if !title.isEmpty {
+        var attributed = AttributedString(title)
+        attributed.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
+        config.attributedTitle = attributed
+        config.imagePadding = 6
+        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 16)
+      } else {
+        config.title = nil
+        config.contentInsets = .zero
+      }
+      if let fg = fgColor {
+        config.baseForegroundColor = fg
+      }
+      button.configuration = config
+      return
+    }
+    #endif
+
+    if #available(iOS 15.0, *) {
+      var config = prominent ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
+      config.cornerStyle = .capsule
+      config.image = image
+      if !title.isEmpty {
+        config.title = title
+        config.imagePadding = 6
+      } else {
+        config.title = nil
+        config.contentInsets = .zero
+      }
+      if let tint = tintColor {
+        config.baseBackgroundColor = tint
+      }
+      if let fg = fgColor {
+        config.baseForegroundColor = fg
+      }
+      button.configuration = config
+    } else {
+      button.setImage(image, for: .normal)
+      button.setTitle(title.isEmpty ? nil : title, for: .normal)
+      button.tintColor = fgColor ?? tintColor ?? .systemBlue
+    }
   }
 }

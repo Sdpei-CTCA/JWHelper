@@ -12,12 +12,14 @@ class ScheduleMoreAction {
     required this.label,
     required this.onTap,
     this.accentColor,
+    this.sfSymbol = 'sparkles',
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final Color? accentColor;
+  final String sfSymbol;
 }
 
 /// 课表右下角半透明「更多功能」悬浮按钮。
@@ -264,7 +266,20 @@ class _ScheduleMoreFabState extends State<ScheduleMoreFab>
     );
 
     final Widget pill;
-    if (isGlass) {
+    if (isGlass && isNativeIosLiquidGlassRuntime) {
+      // 真机 iOS 26 直接使用原生 UIButton.Configuration.glass() 胶囊按钮
+      pill = SizedBox(
+        height: 44,
+        width: (action.label.length * 14.5 + 62).clamp(112.0, 220.0),
+        child: NativeLiquidGlassButton(
+          symbol: action.sfSymbol,
+          title: action.label,
+          iconSize: 16,
+          foregroundColor: accent,
+          onTap: () => _handleActionTap(action),
+        ),
+      );
+    } else if (isGlass) {
       pill = LiquidGlassContainer(
         borderRadius: BorderRadius.circular(22),
         blurSigma: 20,
@@ -339,6 +354,29 @@ class _ScheduleMoreFabState extends State<ScheduleMoreFab>
         color: iconColor,
       ),
     );
+
+    if (isGlass && isNativeIosLiquidGlassRuntime) {
+      // 真机 iOS 26 直接使用原生 UIButton.Configuration.glass() / .clearGlass() / .prominentGlass()
+      return Semantics(
+        button: true,
+        label: _isOpen ? '收起更多功能' : '展开更多功能',
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: NativeLiquidGlassButton(
+            symbol: _isOpen ? 'xmark' : 'square.grid.2x2.fill',
+            iconSize: iconSize,
+            prominent: _isOpen,
+            clearStyle: !_isOpen && opacity < 0.55,
+            tintColor: _isOpen ? theme.colorScheme.primary : null,
+            foregroundColor: _isOpen
+                ? theme.colorScheme.onPrimary
+                : theme.colorScheme.primary,
+            onTap: _toggle,
+          ),
+        ),
+      );
+    }
 
     if (isGlass) {
       return Semantics(

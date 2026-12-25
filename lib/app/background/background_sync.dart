@@ -6,10 +6,13 @@ import 'package:workmanager/workmanager.dart';
 import 'package:JWHelper/app/cache/offline_cache_keys.dart';
 import 'package:JWHelper/features/attendance/data/attendance_credential_store.dart';
 import 'package:JWHelper/features/attendance/data/sso_token_service.dart';
+import 'package:JWHelper/features/exam/domain/exam.dart';
 import 'package:JWHelper/features/notice/data/notice_cache_store.dart';
 import 'package:JWHelper/features/notice/data/notice_source.dart';
 import 'package:JWHelper/features/notice/data/pubinfo_notice_source.dart';
 import 'package:JWHelper/features/notice/domain/notice_item.dart';
+import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
+import 'package:JWHelper/features/schedule/domain/schedule_conflict.dart';
 import 'package:JWHelper/features/schedule/domain/schedule_item.dart';
 import 'package:JWHelper/infrastructure/notifications/notification_service.dart';
 
@@ -121,9 +124,9 @@ class BackgroundSync {
     final classEnabled = prefs.getBool(classPollingKey) ?? false;
     if (!noticeEnabled && !classEnabled) return;
 
-    // 先排课程提醒：它会撤销上一批课前提醒，放在通知之后会把新通知提醒清掉。
     if (classEnabled) {
       await _refreshClassReminders(prefs);
+      await _refreshExamReminders(prefs);
     }
     if (noticeEnabled) {
       await _pollNotices();
@@ -171,10 +174,11 @@ class BackgroundSync {
     final fresh = fetched.where((e) => !known.contains(e.id)).toList();
 
     await store.saveList(username, fetched);
-    await store.saveKnownIds(
-      username,
-      {...known, ...fetched.map((e) => e.id)},
-    );
+    var mergedKnown = {...known, ...fetched.map((e) => e.id)};
+    if (mergedKnown.length > 600) {
+      mergedKnown = fetched.map((e) => e.id).toSet();
+    }
+    await store.saveKnownIds(username, mergedKnown);
 
     // 首次运行（还没记录过任何通知）只入库，不弹提醒。
     debugPrint('Background notice: fetched=${fetched.length}, new=${fresh.length}');
@@ -184,9 +188,10 @@ class BackgroundSync {
     final today = _dayKey(DateTime.now());
     if (await store.readLastNotifyDay() == today) return;
 
+    final latest = NoticeProvider.pickLatestNotice(fresh);
     await NotificationService().showNoticeSummary(
       count: fresh.length,
-      latestTitle: fresh.first.title,
+      latestTitle: latest?.title,
     );
     await store.saveLastNotifyDay(today);
     debugPrint('Background notice: notified ${fresh.length} new items');
@@ -211,10 +216,11 @@ class BackgroundSync {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return;
-      items = decoded
+      final parsed = decoded
           .whereType<Map>()
           .map((e) => ScheduleItem.fromJson(Map<String, dynamic>.from(e)))
           .toList(growable: false);
+      items = ScheduleConflict.mergeSameCourseItems(parsed);
     } catch (e) {
       debugPrint('Background class reminder parse failed: $e');
       return;
@@ -229,6 +235,37 @@ class BackgroundSync {
           '济南',
     );
     debugPrint('Background class reminders refreshed');
+  }
+
+  /// 用本地缓存的考试列表续排考试提醒（避免长时间未打开 App 导致提醒过期或漏排）。
+  static Future<void> _refreshExamReminders(SharedPreferences prefs) async {
+    if (!(prefs.getBool('exam_reminder_enabled') ?? true)) return;
+
+    final username = prefs.getString('username') ?? '';
+    if (username.isEmpty) return;
+
+    final exams = <Exam>[];
+    for (final key in prefs.getKeys()) {
+      if (!key.startsWith('exams_data_') ||
+          !OfflineCacheKeys.belongsToUser(key, username)) {
+        continue;
+      }
+      final raw = prefs.getString(key);
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is! List) continue;
+        for (final entry in decoded.whereType<Map>()) {
+          exams.add(Exam.fromJson(Map<String, dynamic>.from(entry)));
+        }
+      } catch (e) {
+        debugPrint('Background exam reminder parse failed ($key): $e');
+      }
+    }
+    if (exams.isEmpty) return;
+
+    await NotificationService().scheduleExamReminders(exams: exams);
+    debugPrint('Background exam reminders refreshed (${exams.length} exams)');
   }
 
   /// 用保存的智慧山体账号密码重新换票。

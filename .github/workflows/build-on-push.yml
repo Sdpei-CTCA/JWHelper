@@ -178,7 +178,9 @@ jobs:
           pod install
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign --obfuscate --split-debug-info=./debug-info-ios
+        run: |
+          xcodebuild -version
+          flutter build ios --release --no-codesign --obfuscate --split-debug-info=./debug-info-ios
 
       - name: Package unsigned IPA with Payload
         run: |

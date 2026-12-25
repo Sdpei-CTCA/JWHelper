@@ -414,6 +414,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         ScheduleMoreAction(
           icon: Icons.badge_outlined,
           label: '数字学生证',
+          sfSymbol: 'person.text.rectangle',
           onTap: () => StudentCardScreen.open(context),
         ),
       ],

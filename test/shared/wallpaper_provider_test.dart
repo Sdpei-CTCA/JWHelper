@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -183,5 +185,119 @@ void main() {
     await reloaded.clearWallpaper();
     expect(reloaded.scheduleFabSize, closeTo(56, 1e-6));
     expect(reloaded.scheduleFabOpacity, closeTo(0.55, 1e-6));
+  });
+
+  group('WallpaperProvider 跨版本更新壁纸路径自愈', () {
+    test('iOS 容器 UUID 轮换后（含与不含 wallpaperFileName）均能同步恢复壁纸并持久化',
+        () async {
+      final newSupportDir =
+          await Directory.systemTemp.createTemp('wp_new_uuid_');
+      addTearDown(() async {
+        if (await newSupportDir.exists()) {
+          await newSupportDir.delete(recursive: true);
+        }
+      });
+      final wpDir = Directory(
+        '${newSupportDir.path}${Platform.pathSeparator}wallpaper',
+      );
+      await wpDir.create(recursive: true);
+      final actualFile = File(
+        '${wpDir.path}${Platform.pathSeparator}current_123456.jpg',
+      );
+      await actualFile.writeAsBytes(const [0xFF, 0xD8, 0xFF, 0xD9]);
+
+      // 场景 A：仅保存了旧 UUID 绝对路径（模拟从老版本升级上来的用户）
+      const staleOldUuidPath =
+          '/var/mobile/Containers/Data/Application/OLD-UUID/Library/Application Support/wallpaper/current_123456.jpg';
+      SharedPreferences.setMockInitialValues({
+        'wallpaperPath': staleOldUuidPath,
+      });
+      var prefs = await SharedPreferences.getInstance();
+      final healedLegacy = WallpaperProvider(
+        initialPrefs: prefs,
+        appSupportDirPath: newSupportDir.path,
+      );
+      expect(healedLegacy.wallpaperPath, equals(actualFile.path));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(prefs.getString('wallpaperPath'), equals(actualFile.path));
+      expect(
+        prefs.getString('wallpaperFileName'),
+        equals('current_123456.jpg'),
+      );
+
+      // 场景 B：同时保存了旧 UUID 绝对路径与 wallpaperFileName
+      SharedPreferences.setMockInitialValues({
+        'wallpaperPath': staleOldUuidPath,
+        'wallpaperFileName': 'current_123456.jpg',
+      });
+      prefs = await SharedPreferences.getInstance();
+      final healedWithName = WallpaperProvider(
+        initialPrefs: prefs,
+        appSupportDirPath: newSupportDir.path,
+      );
+      expect(healedWithName.wallpaperPath, equals(actualFile.path));
+
+      // clearWallpaper 同时清理 wallpaperPath 与 wallpaperFileName
+      await healedWithName.clearWallpaper();
+      expect(prefs.getString('wallpaperPath'), isNull);
+      expect(prefs.getString('wallpaperFileName'), isNull);
+    });
+
+    test('将保存在持久化目录外的旧壁纸自动迁移到 ApplicationSupport/wallpaper',
+        () async {
+      final supportDir = await Directory.systemTemp.createTemp('wp_support_');
+      final externalDir = await Directory.systemTemp.createTemp('wp_external_');
+      addTearDown(() async {
+        if (await supportDir.exists()) {
+          await supportDir.delete(recursive: true);
+        }
+        if (await externalDir.exists()) {
+          await externalDir.delete(recursive: true);
+        }
+      });
+
+      final externalFile = File(
+        '${externalDir.path}${Platform.pathSeparator}picked.png',
+      );
+      await externalFile.writeAsBytes(const [0x89, 0x50, 0x4E, 0x47]);
+
+      SharedPreferences.setMockInitialValues({
+        'wallpaperPath': externalFile.path,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final provider = WallpaperProvider(
+        initialPrefs: prefs,
+        appSupportDirPath: supportDir.path,
+      );
+
+      // 等待异步迁移完成
+      for (var i = 0; i < 50; i++) {
+        if (provider.wallpaperPath != null &&
+            provider.wallpaperPath!.contains(supportDir.path)) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      expect(provider.wallpaperPath, isNotNull);
+      expect(
+        provider.wallpaperPath!.replaceAll('\\', '/'),
+        startsWith(
+          '${supportDir.path}${Platform.pathSeparator}wallpaper'
+              .replaceAll('\\', '/'),
+        ),
+      );
+      expect(await File(provider.wallpaperPath!).exists(), isTrue);
+      expect(
+        prefs.getString('wallpaperPath'),
+        equals(provider.wallpaperPath),
+      );
+      expect(
+        prefs.getString('wallpaperFileName'),
+        equals(
+          WallpaperProvider.extractWallpaperFileName(provider.wallpaperPath),
+        ),
+      );
+    });
   });
 }

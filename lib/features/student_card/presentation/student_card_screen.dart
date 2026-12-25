@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -24,6 +25,99 @@ class StudentCardScreen extends StatefulWidget {
     return Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const StudentCardScreen()),
     );
+  }
+
+  /// 根据响应头、文件头魔数与 URL 扩展名判断图片 MIME 类型。
+  @visibleForTesting
+  static String detectImageMime(
+    List<int> bytes, {
+    String? contentType,
+    String? url,
+  }) {
+    final normalizedCt = (contentType ?? '').split(';').first.trim().toLowerCase();
+    if (normalizedCt.startsWith('image/')) {
+      return normalizedCt;
+    }
+
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[4] == 0x0D &&
+        bytes[5] == 0x0A &&
+        bytes[6] == 0x1A &&
+        bytes[7] == 0x0A) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38 &&
+        (bytes[4] == 0x37 || bytes[4] == 0x39) &&
+        bytes[5] == 0x61) {
+      return 'image/gif';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    if (bytes.isNotEmpty) {
+      final headLen = bytes.length < 256 ? bytes.length : 256;
+      final head = utf8.decode(bytes.sublist(0, headLen), allowMalformed: true)
+          .trimLeft()
+          .toLowerCase();
+      if (head.startsWith('<svg') ||
+          (head.startsWith('<?xml') && head.contains('<svg'))) {
+        return 'image/svg+xml';
+      }
+    }
+
+    final path = (url ?? '').split('?').first.split('#').first.toLowerCase();
+    if (path.endsWith('.png')) return 'image/png';
+    if (path.endsWith('.webp')) return 'image/webp';
+    if (path.endsWith('.gif')) return 'image/gif';
+    if (path.endsWith('.svg')) return 'image/svg+xml';
+    return 'image/jpeg';
+  }
+
+  /// 将 HTML 中所有外链图片 URL（含 `&amp;` 转义形式）按最长优先顺序替换为 `data:` URI。
+  @visibleForTesting
+  static String replaceImageUrlsWithDataUris(
+    String html,
+    Map<String, String> urlToDataUri,
+  ) {
+    if (urlToDataUri.isEmpty) return html;
+    final expanded = <String, String>{};
+    urlToDataUri.forEach((url, dataUri) {
+      if (url.isEmpty || dataUri.isEmpty) return;
+      expanded[url] = dataUri;
+      final escaped = url.replaceAll('&', '&amp;');
+      if (escaped != url) {
+        expanded[escaped] = dataUri;
+      }
+    });
+    final keys = expanded.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    var result = html;
+    for (final key in keys) {
+      result = result.replaceAll(key, expanded[key]!);
+    }
+    return result;
   }
 
   @override
@@ -329,9 +423,26 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
         return;
       }
 
+      final imageRefs = <({String raw, String resolved})>[];
+      final rawImageUrls = decoded['imageUrls'];
+      if (rawImageUrls is List) {
+        for (final entry in rawImageUrls) {
+          if (entry is Map) {
+            final raw = (entry['raw'] as String?)?.trim() ?? '';
+            final resolved = (entry['resolved'] as String?)?.trim() ?? '';
+            if (resolved.isNotEmpty) {
+              imageRefs.add((raw: raw, resolved: resolved));
+            }
+          }
+        }
+      }
+
+      final inlinedHtml = await _inlineExternalImages(html, imageRefs);
+      if (!mounted || _showingCached || generation != _loadGeneration) return;
+
       final snapshot = StudentCardSnapshot(
         savedAt: DateTime.now(),
-        html: html,
+        html: inlinedHtml,
         plainText: text,
         sourceUrl: StudentCardScreen.studentCardUrl,
       );
@@ -349,6 +460,100 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
     } finally {
       _isCapturing = false;
     }
+  }
+
+  /// 由原生 Dart `Dio` 绕过 WebView CORS 限制下载学生证外链图片（含 CSS background-image 证件照）并内联为 data URI。
+  Future<String> _inlineExternalImages(
+    String html,
+    List<({String raw, String resolved})> refs,
+  ) async {
+    if (refs.isEmpty) return html;
+
+    final groupedByResolved = <String, Set<String>>{};
+    for (final ref in refs) {
+      final resolved = ref.resolved;
+      final uri = Uri.tryParse(resolved);
+      if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+        continue;
+      }
+      if (!groupedByResolved.containsKey(resolved) &&
+          groupedByResolved.length >= 16) {
+        continue;
+      }
+      final aliases = groupedByResolved.putIfAbsent(resolved, () => <String>{});
+      aliases.add(resolved);
+      if (ref.raw.isNotEmpty) aliases.add(ref.raw);
+      try {
+        final decoded = Uri.decodeFull(resolved);
+        if (decoded != resolved) aliases.add(decoded);
+      } catch (_) {}
+    }
+    if (groupedByResolved.isEmpty) return html;
+
+    final cookieParts = <String>[
+      if (_activeAppCtTicket.isNotEmpty) 'APPCTTICKET=$_activeAppCtTicket',
+      if (_activeCtTicket.isNotEmpty) 'CTTICKET=$_activeCtTicket',
+      if (_activeToken.isNotEmpty) 'userToken=$_activeToken',
+    ];
+    final headers = <String, dynamic>{
+      'Referer': StudentCardScreen._baseUrl,
+      if (cookieParts.isNotEmpty) 'Cookie': cookieParts.join('; '),
+      if (_activeToken.isNotEmpty) 'Authorization': 'Bearer $_activeToken',
+      if (_activeToken.isNotEmpty) 'X-User-Token': _activeToken,
+    };
+
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 8),
+        responseType: ResponseType.bytes,
+        followRedirects: true,
+        validateStatus: (status) => status != null && status >= 200 && status < 300,
+        headers: headers,
+      ),
+    );
+
+    const maxImageBytes = 1536 * 1024; // 单张图片上限 1.5 MB
+    final urlToDataUri = <String, String>{};
+    try {
+      await Future.wait(
+        groupedByResolved.entries.map((entry) async {
+          final url = entry.key;
+          try {
+            final response = await dio.get<List<int>>(url);
+            final bytes = response.data;
+            if (bytes == null || bytes.isEmpty || bytes.length > maxImageBytes) {
+              return;
+            }
+            final headLen = bytes.length < 64 ? bytes.length : 64;
+            final head = utf8
+                .decode(bytes.sublist(0, headLen), allowMalformed: true)
+                .trimLeft()
+                .toLowerCase();
+            if (head.startsWith('<!doctype') ||
+                head.startsWith('<html') ||
+                head.startsWith('{')) {
+              return;
+            }
+            final mime = StudentCardScreen.detectImageMime(
+              bytes,
+              contentType: response.headers.value(Headers.contentTypeHeader),
+              url: url,
+            );
+            final dataUri = 'data:$mime;base64,${base64Encode(bytes)}';
+            for (final alias in entry.value) {
+              urlToDataUri[alias] = dataUri;
+            }
+          } catch (e) {
+            debugPrint('Inline student card image failed ($url): $e');
+          }
+        }),
+      );
+    } finally {
+      dio.close();
+    }
+
+    return StudentCardScreen.replaceImageUrlsWithDataUris(html, urlToDataUri);
   }
 
   String? _unwrapJsStringResult(Object result) {
@@ -379,6 +584,7 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
       'static.sdpei.edu.cn',
       'sso.sdpei.edu.cn',
       'jxzlbz.sdpei.edu.cn',
+      'cloudtopapi.sdpei.edu.cn',
       'pubfilestor.sdpei.edu.cn',
     };
 
@@ -776,49 +982,144 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
       scripts[s].remove();
     }
 
+    var imageUrls = [];
+    var seenResolved = {};
+    function addImageUrl(rawUrl) {
+      if (!rawUrl || imageUrls.length >= 24) return;
+      var cleaned = String(rawUrl).trim().replace(/^['"]|['"]$/g, '');
+      if (!cleaned) return;
+      var lower = cleaned.toLowerCase();
+      if (lower.indexOf('data:') === 0 ||
+          lower.indexOf('blob:') === 0 ||
+          lower.indexOf('javascript:') === 0 ||
+          lower.indexOf('about:') === 0) {
+        return;
+      }
+      var resolved = cleaned;
+      try {
+        resolved = new URL(cleaned, window.location.href).href;
+      } catch (e) {}
+      if (resolved.indexOf('http://') !== 0 && resolved.indexOf('https://') !== 0) {
+        return;
+      }
+      var key = cleaned + '||' + resolved;
+      if (seenResolved[key]) return;
+      seenResolved[key] = true;
+      imageUrls.push({ raw: cleaned, resolved: resolved });
+    }
+
+    function extractCssUrls(cssText) {
+      var urls = [];
+      if (!cssText || cssText === 'none') return urls;
+      var re = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi;
+      var m;
+      while ((m = re.exec(cssText)) !== null) {
+        var u = m[1] || m[2] || m[3] || '';
+        if (u) urls.push(u);
+      }
+      return urls;
+    }
+
     var liveImgs = document.querySelectorAll('img');
     var cloneImgs = clone.querySelectorAll('img');
     var imgCount = 0;
     for (var k = 0; k < liveImgs.length && k < cloneImgs.length; k++) {
       var img = liveImgs[k];
-      if (!img.complete || img.naturalWidth <= 0) continue;
-      imgCount++;
+      var attrSrc = img.getAttribute('src') || '';
+      var curSrc = img.currentSrc || img.src || '';
+      if (curSrc.indexOf('data:') === 0) {
+        imgCount++;
+        cloneImgs[k].setAttribute('src', curSrc);
+        continue;
+      }
+      var inlined = false;
+      if (img.complete && img.naturalWidth > 0) {
+        imgCount++;
+        try {
+          var maxSide = 720;
+          var w = img.naturalWidth;
+          var h = img.naturalHeight;
+          if (w > maxSide || h > maxSide) {
+            var scale = maxSide / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+          }
+          var canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          var ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          var dataUrl = canvas.toDataURL('image/png');
+          if (dataUrl && dataUrl.length > 32) {
+            cloneImgs[k].setAttribute('src', dataUrl);
+            inlined = true;
+          }
+        } catch (e) {}
+      }
+      if (!inlined) {
+        if (attrSrc) addImageUrl(attrSrc);
+        if (curSrc) {
+          addImageUrl(curSrc);
+          if (curSrc.indexOf('http://') === 0 || curSrc.indexOf('https://') === 0) {
+            cloneImgs[k].setAttribute('src', curSrc);
+          }
+        }
+      }
+    }
+
+    // uni-app <uni-image> 会将真实证件照渲染在内部 <div> 的 CSS background-image 上
+    var liveAll = document.querySelectorAll('*');
+    var cloneAll = clone.querySelectorAll('*');
+    var totalEls = Math.min(liveAll.length, cloneAll.length);
+    for (var idx = 0; idx < totalEls; idx++) {
+      var el = liveAll[idx];
+      var inlineBg = (el.style && el.style.backgroundImage) ? el.style.backgroundImage : '';
+      var computedBg = '';
       try {
-        var src = img.currentSrc || img.src || '';
-        if (src.indexOf('data:') === 0) {
-          cloneImgs[k].setAttribute('src', src);
-          continue;
-        }
-        var maxSide = 720;
-        var w = img.naturalWidth;
-        var h = img.naturalHeight;
-        if (w > maxSide || h > maxSide) {
-          var scale = maxSide / Math.max(w, h);
-          w = Math.round(w * scale);
-          h = Math.round(h * scale);
-        }
-        var canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        var ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        var dataUrl = canvas.toDataURL('image/png');
-        if (dataUrl && dataUrl.length > 32) {
-          cloneImgs[k].setAttribute('src', dataUrl);
-        }
+        computedBg = window.getComputedStyle(el).backgroundImage || '';
       } catch (e) {}
+      var bgSource = (inlineBg && inlineBg.indexOf('url(') !== -1) ? inlineBg : computedBg;
+      if (!bgSource || bgSource.indexOf('url(') === -1) continue;
+      var bgUrls = extractCssUrls(bgSource);
+      var hasExternal = false;
+      for (var b = 0; b < bgUrls.length; b++) {
+        var bgUrl = bgUrls[b];
+        if (String(bgUrl).trim().toLowerCase().indexOf('data:') !== 0) {
+          addImageUrl(bgUrl);
+          hasExternal = true;
+        }
+      }
+      if (hasExternal) {
+        imgCount++;
+        if ((!inlineBg || inlineBg.indexOf('url(') === -1) && computedBg) {
+          cloneAll[idx].style.backgroundImage = computedBg;
+        }
+      }
+    }
+
+    var allCss = cssParts.join('\n');
+    var cssUrls = extractCssUrls(allCss);
+    for (var c = 0; c < cssUrls.length; c++) {
+      var cu = cssUrls[c];
+      var cl = String(cu).toLowerCase();
+      if (/\.(png|jpe?g|webp|gif|svg)(\?|#|$)/.test(cl) ||
+          cl.indexOf('cloudtopapi') !== -1 ||
+          cl.indexOf('pubfilestor') !== -1) {
+        addImageUrl(cu);
+      }
     }
 
     var head = clone.querySelector('head');
     if (head && cssParts.length > 0) {
       var styleEl = document.createElement('style');
-      styleEl.textContent = cssParts.join('\n');
+      styleEl.textContent = allCss;
       head.appendChild(styleEl);
     }
 
     return JSON.stringify({
       text: text,
       imgCount: imgCount,
+      imageUrls: imageUrls,
       html: '<!DOCTYPE html>' + clone.outerHTML
     });
   } catch (e) {

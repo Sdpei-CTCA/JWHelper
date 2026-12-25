@@ -8,6 +8,7 @@ import 'package:JWHelper/shared/theme/image_palette_extractor.dart';
 
 class WallpaperProvider with ChangeNotifier {
   static const String defaultThemeKey = 'classic_light';
+  static const String _wallpaperFileNameKey = 'wallpaperFileName';
   static const double defaultScheduleFabSize = 48.0;
   static const double minScheduleFabSize = 36.0;
   static const double maxScheduleFabSize = 64.0;
@@ -16,6 +17,9 @@ class WallpaperProvider with ChangeNotifier {
   static const double maxScheduleFabOpacity = 1.0;
 
   String? _wallpaperPath;
+  String? _savedWallpaperFileName;
+  final String? appSupportDirPath;
+  bool _needsWallpaperPathPersist = false;
   double _opacity = 0.3;
   double _listCardOpacity = 1.0;
   double _gridCardOpacity = 1.0;
@@ -54,16 +58,75 @@ class WallpaperProvider with ChangeNotifier {
   Color get accentColor => _accentColor;
   bool get isLoaded => _isLoaded;
 
-  WallpaperProvider({SharedPreferences? initialPrefs}) {
+  WallpaperProvider({
+    SharedPreferences? initialPrefs,
+    this.appSupportDirPath,
+  }) {
     _rebuildDerivedPalette();
     if (initialPrefs != null) {
       final needsPersist = _applyFromPrefs(initialPrefs);
       if (needsPersist) {
         _persistThemeColors(defaultThemeKey);
       }
-      _migrateTempWallpaperIfNeeded();
+      _resolveAndHealWallpaperPath();
     } else {
       _loadSettings();
+    }
+  }
+
+  /// 从任意平台路径中提取壁纸文件名（兼容 `/` 与 `\`）。
+  @visibleForTesting
+  static String? extractWallpaperFileName(String? path) {
+    if (path == null) return null;
+    final normalized = path.replaceAll('\\', '/').trim();
+    if (normalized.isEmpty) return null;
+    final idx = normalized.lastIndexOf('/');
+    final name = idx >= 0 ? normalized.substring(idx + 1) : normalized;
+    return name.isEmpty ? null : name;
+  }
+
+  String _wallpaperDirPathFor(String supportDirPath) =>
+      '$supportDirPath${Platform.pathSeparator}wallpaper';
+
+  /// 同步从当前应用 Support/wallpaper 目录恢复壁纸路径（修复 iOS 更新后沙盒容器 UUID 变化）。
+  String? _resolveInSupportDirSync(
+    String supportDirPath,
+    String? savedPath,
+    String? savedFileName,
+  ) {
+    final wallpaperDir = Directory(_wallpaperDirPathFor(supportDirPath));
+    if (!wallpaperDir.existsSync()) return null;
+
+    final candidates = <String>[
+      if (savedFileName != null && savedFileName.trim().isNotEmpty)
+        savedFileName.trim(),
+      if (extractWallpaperFileName(savedPath) != null)
+        extractWallpaperFileName(savedPath)!,
+    ];
+
+    for (final name in candidates) {
+      final candidate = File('${wallpaperDir.path}${Platform.pathSeparator}$name');
+      if (candidate.existsSync()) {
+        return candidate.path;
+      }
+    }
+
+    // 若文件名也未命中但用户确实配置过壁纸，回退到持久化壁纸目录中最新的文件。
+    try {
+      File? newest;
+      DateTime? newestModified;
+      for (final entity in wallpaperDir.listSync(followLinks: false)) {
+        if (entity is File) {
+          final modified = entity.statSync().modified;
+          if (newestModified == null || modified.isAfter(newestModified)) {
+            newest = entity;
+            newestModified = modified;
+          }
+        }
+      }
+      return newest?.path;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -90,7 +153,38 @@ class WallpaperProvider with ChangeNotifier {
 
   bool _applyFromPrefs(SharedPreferences prefs) {
     var shouldPersistDefault = false;
-    _wallpaperPath = prefs.getString('wallpaperPath');
+    final rawPath = prefs.getString('wallpaperPath');
+    _savedWallpaperFileName = prefs.getString(_wallpaperFileNameKey);
+    _needsWallpaperPathPersist = false;
+
+    String? resolvedPath = rawPath;
+    if (!kIsWeb &&
+        appSupportDirPath != null &&
+        ((rawPath != null && rawPath.isNotEmpty) ||
+            (_savedWallpaperFileName != null &&
+                _savedWallpaperFileName!.isNotEmpty))) {
+      final rawExists = rawPath != null &&
+          rawPath.isNotEmpty &&
+          File(rawPath).existsSync();
+      if (!rawExists) {
+        final healed = _resolveInSupportDirSync(
+          appSupportDirPath!,
+          rawPath,
+          _savedWallpaperFileName,
+        );
+        if (healed != null) {
+          resolvedPath = healed;
+          _savedWallpaperFileName = extractWallpaperFileName(healed);
+          _needsWallpaperPathPersist = true;
+        }
+      } else if (_savedWallpaperFileName == null ||
+          _savedWallpaperFileName!.isEmpty) {
+        _savedWallpaperFileName = extractWallpaperFileName(rawPath);
+        _needsWallpaperPathPersist = true;
+      }
+    }
+
+    _wallpaperPath = resolvedPath;
     _opacity = prefs.getDouble('wallpaperOpacity') ?? 0.3;
     _listCardOpacity = prefs.getDouble('listCardOpacity') ?? 1.0;
     _gridCardOpacity = prefs.getDouble('gridCardOpacity') ?? 1.0;
@@ -161,7 +255,18 @@ class WallpaperProvider with ChangeNotifier {
       await _persistThemeColors(defaultThemeKey);
     }
     notifyListeners();
-    await _migrateTempWallpaperIfNeeded();
+    await _resolveAndHealWallpaperPath();
+  }
+
+  Future<String?> _getSupportDirPath() async {
+    if (appSupportDirPath != null && appSupportDirPath!.isNotEmpty) {
+      return appSupportDirPath;
+    }
+    try {
+      return (await getApplicationSupportDirectory()).path;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 将相册选择的临时壁纸复制到持久化应用目录，避免被系统清理或一键清缓存误删。
@@ -171,10 +276,9 @@ class WallpaperProvider with ChangeNotifier {
       final src = File(sourcePath);
       if (!await src.exists()) return sourcePath;
 
-      final supportDir = await getApplicationSupportDirectory();
-      final wallpaperDir = Directory(
-        '${supportDir.path}${Platform.pathSeparator}wallpaper',
-      );
+      final supportDirPath = await _getSupportDirPath();
+      if (supportDirPath == null) return sourcePath;
+      final wallpaperDir = Directory(_wallpaperDirPathFor(supportDirPath));
       if (!await wallpaperDir.exists()) {
         await wallpaperDir.create(recursive: true);
       }
@@ -211,34 +315,89 @@ class WallpaperProvider with ChangeNotifier {
     }
   }
 
-  /// 迁移旧版本保存在临时/缓存目录中的壁纸到持久化目录。
-  Future<void> _migrateTempWallpaperIfNeeded() async {
+  /// 修复跨版本更新后的壁纸路径（含 iOS 容器 UUID 轮换与旧版临时/外部目录壁纸迁移）。
+  Future<void> _resolveAndHealWallpaperPath() async {
     if (kIsWeb) return;
     final currentPath = _wallpaperPath;
-    if (currentPath == null || currentPath.isEmpty) return;
-    try {
-      final tempDir = await getTemporaryDirectory();
-      final normCurrent = currentPath.replaceAll('\\', '/');
-      final normTemp = tempDir.absolute.path.replaceAll('\\', '/');
-      if (!normCurrent.startsWith('$normTemp/')) return;
-      if (!await File(currentPath).exists()) return;
+    final savedFileName = _savedWallpaperFileName;
+    if ((currentPath == null || currentPath.isEmpty) &&
+        (savedFileName == null || savedFileName.isEmpty)) {
+      return;
+    }
 
-      final persisted = await _persistWallpaperFile(currentPath);
-      if (persisted == currentPath) return;
-      _wallpaperPath = persisted;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('wallpaperPath', persisted);
-      notifyListeners();
+    try {
+      final supportDirPath = await _getSupportDirPath();
+      if (supportDirPath == null) return;
+      final wallpaperDirPath = _wallpaperDirPathFor(supportDirPath);
+      final normalizedWallpaperDir = wallpaperDirPath.replaceAll('\\', '/');
+
+      final currentExists = currentPath != null &&
+          currentPath.isNotEmpty &&
+          await File(currentPath).exists();
+
+      if (currentExists) {
+        final normalizedCurrent =
+            File(currentPath).absolute.path.replaceAll('\\', '/');
+        final inManagedDir =
+            normalizedCurrent.startsWith('$normalizedWallpaperDir/');
+        if (!inManagedDir) {
+          final persisted = await _persistWallpaperFile(currentPath);
+          if (persisted != currentPath) {
+            final newName = extractWallpaperFileName(persisted);
+            _wallpaperPath = persisted;
+            _savedWallpaperFileName = newName;
+            _needsWallpaperPathPersist = false;
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('wallpaperPath', persisted);
+            if (newName != null) {
+              await prefs.setString(_wallpaperFileNameKey, newName);
+            }
+            notifyListeners();
+          }
+          return;
+        }
+
+        final actualName = extractWallpaperFileName(currentPath);
+        if (_needsWallpaperPathPersist ||
+            (actualName != null && actualName != _savedWallpaperFileName)) {
+          _savedWallpaperFileName = actualName;
+          _needsWallpaperPathPersist = false;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('wallpaperPath', currentPath);
+          if (actualName != null) {
+            await prefs.setString(_wallpaperFileNameKey, actualName);
+          }
+        }
+        return;
+      }
+
+      // 旧路径已失效（如 iOS 更新后容器 UUID 变化）：按相对文件名在持久化目录恢复。
+      final healed = _resolveInSupportDirSync(
+        supportDirPath,
+        currentPath,
+        savedFileName,
+      );
+      if (healed != null && healed != currentPath) {
+        final newName = extractWallpaperFileName(healed);
+        _wallpaperPath = healed;
+        _savedWallpaperFileName = newName;
+        _needsWallpaperPathPersist = false;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('wallpaperPath', healed);
+        if (newName != null) {
+          await prefs.setString(_wallpaperFileNameKey, newName);
+        }
+        notifyListeners();
+      }
     } catch (_) {}
   }
 
   Future<void> _deleteManagedWallpapers() async {
     if (kIsWeb) return;
     try {
-      final supportDir = await getApplicationSupportDirectory();
-      final wallpaperDir = Directory(
-        '${supportDir.path}${Platform.pathSeparator}wallpaper',
-      );
+      final supportDirPath = await _getSupportDirPath();
+      if (supportDirPath == null) return;
+      final wallpaperDir = Directory(_wallpaperDirPathFor(supportDirPath));
       if (await wallpaperDir.exists()) {
         await wallpaperDir.delete(recursive: true);
       }
@@ -248,15 +407,22 @@ class WallpaperProvider with ChangeNotifier {
   Future<void> setWallpaper(String? path) async {
     final resolvedPath =
         path != null ? await _persistWallpaperFile(path) : null;
+    final fileName = extractWallpaperFileName(resolvedPath);
     _wallpaperPath = resolvedPath;
+    _savedWallpaperFileName = fileName;
+    _needsWallpaperPathPersist = false;
     notifyListeners();
 
     final prefs = await SharedPreferences.getInstance();
     if (resolvedPath != null) {
       await prefs.setString('wallpaperPath', resolvedPath);
+      if (fileName != null) {
+        await prefs.setString(_wallpaperFileNameKey, fileName);
+      }
       await _extractColors(resolvedPath);
     } else {
       await prefs.remove('wallpaperPath');
+      await prefs.remove(_wallpaperFileNameKey);
       await _deleteManagedWallpapers();
     }
   }
@@ -597,6 +763,8 @@ class WallpaperProvider with ChangeNotifier {
 
   Future<void> clearWallpaper() async {
     _wallpaperPath = null;
+    _savedWallpaperFileName = null;
+    _needsWallpaperPathPersist = false;
     _opacity = 0.3;
     _listCardOpacity = 1.0;
     _gridCardOpacity = 1.0;
@@ -614,6 +782,7 @@ class WallpaperProvider with ChangeNotifier {
     await _deleteManagedWallpapers();
     await Future.wait([
       prefs.remove('wallpaperPath'),
+      prefs.remove(_wallpaperFileNameKey),
       prefs.remove('wallpaperOpacity'),
       prefs.remove('listCardOpacity'),
       prefs.remove('gridCardOpacity'),

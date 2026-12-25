@@ -354,13 +354,12 @@ class LiquidGlassContainer extends StatelessWidget {
   }
 }
 
-/// iOS 26 液态玻璃顶栏背景（用于 `AppBar.flexibleSpace`）。
+/// 磨砂玻璃顶栏背景（用于 `AppBar.flexibleSpace`）。
 ///
 /// 完整响应外观设置中的「标题栏不透明度」（0%–100%）：
-/// - `0%`：完全透明，不渲染任何玻璃层与底边框，课表壁纸 100% 清晰透出；
-/// - `1%–49%`：纯净 `UIGlassEffect(style: .clear)` 高通透液态玻璃（无厚重底色）；
-/// - `50%–89%`：纯净 `UIGlassEffect(style: .regular)` 标准液态玻璃；
-/// - `90%–100%`：标准液态玻璃叠加轻柔着染，兼顾清晰度与层次感。
+/// - `0%`：完全透明，不渲染任何磨砂层与底边框，课表壁纸 100% 清晰透出；
+/// - `1%–100%`：线性调节 `BackdropFilter` 模糊强度、底色透明度、顶部高光与底部分隔线，
+///   在壁纸上保持清晰的文字对比度。
 class LiquidGlassAppBarBackground extends StatelessWidget {
   const LiquidGlassAppBarBackground({
     super.key,
@@ -380,22 +379,6 @@ class LiquidGlassAppBarBackground extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final baseColor = theme.appBarTheme.backgroundColor ??
         (isDark ? const Color(0xFF161A22) : Colors.white);
-
-    if (isNativeIosLiquidGlassRuntime) {
-      // 保留纯净原生液态玻璃质感：85% 以下不叠加遮挡性底色，仅在高不透明度时温和增加底色权重
-      final Color? tint = clamped < 0.85
-          ? null
-          : baseColor.withValues(
-              alpha: ((clamped - 0.85) / 0.15 * (isDark ? 0.36 : 0.42))
-                  .clamp(0.0, 0.45),
-            );
-      return _NativeLiquidGlassSurface(
-        opacity: clamped,
-        isDark: isDark,
-        style: 'auto',
-        tintColor: tint,
-      );
-    }
 
     final sigma = 22.0 * clamped;
     final alpha = (isDark ? 0.72 : 0.82) * clamped;

@@ -2,6 +2,7 @@ part of 'schedule_screen.dart';
 
 class _DayScheduleView extends StatelessWidget {
   final int dayIndex;
+  final ValueNotifier<DateTime> nowNotifier;
   final Map<String, String> primarySelections;
   final Future<void> Function({
     required String groupKey,
@@ -12,6 +13,7 @@ class _DayScheduleView extends StatelessWidget {
 
   const _DayScheduleView({
     required this.dayIndex,
+    required this.nowNotifier,
     required this.primarySelections,
     required this.onPrimaryChanged,
     required this.isEditing,
@@ -136,6 +138,7 @@ class _DayScheduleView extends StatelessWidget {
         child: _CourseGroup(
           items: entry.group,
           currentWeek: currentWeek,
+          nowNotifier: nowNotifier,
           primarySelections: primarySelections,
           onPrimaryChanged: onPrimaryChanged,
           isEditing: isEditing,
@@ -241,6 +244,7 @@ class _DayScheduleView extends StatelessWidget {
 class _CourseGroup extends StatefulWidget {
   final List<ScheduleItem> items;
   final int currentWeek;
+  final ValueNotifier<DateTime> nowNotifier;
   final Map<String, String> primarySelections;
   final Future<void> Function({
     required String groupKey,
@@ -252,6 +256,7 @@ class _CourseGroup extends StatefulWidget {
   const _CourseGroup({
     required this.items,
     required this.currentWeek,
+    required this.nowNotifier,
     required this.primarySelections,
     required this.onPrimaryChanged,
     required this.isEditing,
@@ -289,6 +294,7 @@ class _CourseGroupState extends State<_CourseGroup> {
   Widget build(BuildContext context) {
     final cardOpacity =
         context.select<WallpaperProvider, double>((w) => w.listCardOpacity);
+    final campus = context.select<DataProvider, String>((d) => d.campus);
     final groupKey = ScheduleConflict.groupKey(widget.items);
     final primaryItem = ScheduleConflict.resolvePrimary(
       group: widget.items,
@@ -312,115 +318,141 @@ class _CourseGroupState extends State<_CourseGroup> {
             .compareTo(ScheduleConflict.itemKey(b));
       });
 
-    if (otherItems.isEmpty) {
-      return _buildCourseCard(primaryItem, cardOpacity: cardOpacity);
-    }
+    return ValueListenableBuilder<DateTime>(
+      valueListenable: widget.nowNotifier,
+      builder: (context, now, _) {
+        if (otherItems.isEmpty) {
+          return _buildCourseCard(
+            primaryItem,
+            cardOpacity: cardOpacity,
+            now: now,
+            campus: campus,
+          );
+        }
 
-    return Column(
-      children: [
-        Stack(
-          clipBehavior: Clip.none,
+        return Column(
           children: [
-            _buildCourseCard(
-              primaryItem,
-              cardOpacity: cardOpacity,
-              onNormalTap: _pickPrimaryCourse,
-            ),
-            Positioned(
-              right: 8,
-              top: 8,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!widget.isEditing) ...[
-                    InkWell(
-                      onTap: _pickPrimaryCourse,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primary,
-                          borderRadius: BorderRadius.circular(10),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                _buildCourseCard(
+                  primaryItem,
+                  cardOpacity: cardOpacity,
+                  now: now,
+                  campus: campus,
+                  onNormalTap: _pickPrimaryCourse,
+                ),
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!widget.isEditing) ...[
+                        InkWell(
+                          onTap: _pickPrimaryCourse,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.primary,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${widget.items.length}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
                         ),
-                        child: Text(
-                          '${widget.items.length}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
+                        const SizedBox(width: 4),
+                      ],
+                      InkWell(
+                        onTap: () => setState(() => _isExpanded = !_isExpanded),
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                    .cardTheme
+                                    .color
+                                    ?.withValues(alpha: 0.8) ??
+                                Colors.white.withValues(alpha: 0.8),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.12),
+                                blurRadius: 2,
+                              ),
+                            ],
+                          ),
+                          child: AnimatedRotation(
+                            turns: _isExpanded ? 0.5 : 0.0,
+                            duration: AppMotion.fast,
+                            curve: AppMotion.easeOut,
+                            child: const Icon(
+                              Icons.keyboard_arrow_down,
+                              size: 20,
+                              color: Colors.blue,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  InkWell(
-                    onTap: () => setState(() => _isExpanded = !_isExpanded),
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context)
-                                .cardTheme
-                                .color
-                                ?.withValues(alpha: 0.8) ??
-                            Colors.white.withValues(alpha: 0.8),
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.12),
-                            blurRadius: 2,
-                          ),
-                        ],
-                      ),
-                      child: AnimatedRotation(
-                        turns: _isExpanded ? 0.5 : 0.0,
-                        duration: AppMotion.fast,
-                        curve: AppMotion.easeOut,
-                        child: const Icon(
-                          Icons.keyboard_arrow_down,
-                          size: 20,
-                          color: Colors.blue,
-                        ),
-                      ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
+            ),
+            AnimatedSize(
+              duration: AppMotion.standard,
+              curve: AppMotion.easeOut,
+              alignment: Alignment.topCenter,
+              child: _isExpanded
+                  ? Column(
+                      children: otherItems
+                          .map((item) => Padding(
+                                padding: const EdgeInsets.only(left: 16.0),
+                                child: _buildCourseCard(
+                                  item,
+                                  cardOpacity: cardOpacity,
+                                  now: now,
+                                  campus: campus,
+                                  isSecondary: true,
+                                ),
+                              ))
+                          .toList(growable: false),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ],
-        ),
-        AnimatedSize(
-          duration: AppMotion.standard,
-          curve: AppMotion.easeOut,
-          alignment: Alignment.topCenter,
-          child: _isExpanded
-              ? Column(
-                  children: otherItems
-                      .map((item) => Padding(
-                            padding: const EdgeInsets.only(left: 16.0),
-                            child: _buildCourseCard(
-                              item,
-                              cardOpacity: cardOpacity,
-                              isSecondary: true,
-                            ),
-                          ))
-                      .toList(growable: false),
-                )
-              : const SizedBox.shrink(),
-        ),
-      ],
+        );
+      },
     );
   }
 
   Widget _buildCourseCard(
     ScheduleItem item, {
     required double cardOpacity,
+    required DateTime now,
+    required String campus,
     bool isSecondary = false,
     VoidCallback? onNormalTap,
   }) {
     final effectiveWeek = widget.currentWeek > 0 ? widget.currentWeek : 1;
     final bool isCurrent = item.occursInWeek(effectiveWeek);
     final bool isFinished = item.weekEnd > 0 && effectiveWeek > item.weekEnd;
+    final bool isNowActive = PeriodTimeTable.isCourseActive(
+      dayIndex: item.dayIndex,
+      startUnit: item.startUnit,
+      endUnit: item.endUnit,
+      occursInCurrentWeek: isCurrent,
+      viewingWeek: effectiveWeek,
+      currentWeek: widget.currentWeek,
+      now: now,
+      campus: campus,
+    );
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -430,7 +462,9 @@ class _CourseGroupState extends State<_CourseGroup> {
 
     if (isCurrent) {
       bgColor = isDark ? const Color(0xFF1B2E1B) : const Color(0xFFF0F9EB);
-      accentColor = theme.colorScheme.secondary;
+      accentColor = isNowActive
+          ? theme.colorScheme.primary
+          : theme.colorScheme.secondary;
       textColor = isDark ? Colors.white : Colors.black;
     } else if (isFinished) {
       bgColor = isDark ? const Color(0xFF2C2C2C) : Colors.grey[100]!;
@@ -449,17 +483,19 @@ class _CourseGroupState extends State<_CourseGroup> {
     final dataProvider = context.read<DataProvider>();
     final weeksText = item.weeksLabel;
 
-    final card = Card(
+    final rawCard = Card(
       elevation: 0,
       color: bgColor.withValues(alpha: cardOpacity),
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: isNowActive ? EdgeInsets.zero : const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: isCurrent
-              ? accentColor.withValues(alpha: .3)
-              : Colors.grey.withValues(alpha: .1),
-        ),
+        side: isNowActive
+            ? BorderSide(color: theme.colorScheme.primary, width: 2.0)
+            : BorderSide(
+                color: isCurrent
+                    ? accentColor.withValues(alpha: .3)
+                    : Colors.grey.withValues(alpha: .1),
+              ),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -490,13 +526,46 @@ class _CourseGroupState extends State<_CourseGroup> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      item.name,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: textColor,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            item.name,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: textColor,
+                            ),
+                          ),
+                        ),
+                        if (isNowActive) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary
+                                  .withValues(alpha: isDark ? 0.28 : 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: theme.colorScheme.primary
+                                    .withValues(alpha: 0.55),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Text(
+                              '上课中',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -514,17 +583,24 @@ class _CourseGroupState extends State<_CourseGroup> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: isCurrent
-                      ? (isDark
-                          ? const Color(0xFF1B2E1B)
-                          : const Color(0xFFF0F9EB))
-                      : (isDark ? const Color(0xFF2C2C2C) : Colors.grey[100]),
+                  color: isNowActive
+                      ? theme.colorScheme.primary
+                          .withValues(alpha: isDark ? 0.26 : 0.14)
+                      : isCurrent
+                          ? (isDark
+                              ? const Color(0xFF1B2E1B)
+                              : const Color(0xFFF0F9EB))
+                          : (isDark ? const Color(0xFF2C2C2C) : Colors.grey[100]),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
                   item.periodString,
                   style: TextStyle(
-                    color: isCurrent ? theme.colorScheme.secondary : Colors.grey,
+                    color: isNowActive
+                        ? theme.colorScheme.primary
+                        : isCurrent
+                            ? theme.colorScheme.secondary
+                            : Colors.grey,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -534,6 +610,24 @@ class _CourseGroupState extends State<_CourseGroup> {
         ),
       ),
     );
+
+    final Widget card = isNowActive
+        ? Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: [
+                BoxShadow(
+                  color: theme.colorScheme.primary
+                      .withValues(alpha: isDark ? 0.35 : 0.22),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: rawCard,
+          )
+        : rawCard;
 
     if (!widget.isEditing) {
       return AppPressable(child: card);

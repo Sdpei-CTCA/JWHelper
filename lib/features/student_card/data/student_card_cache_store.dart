@@ -9,19 +9,24 @@ import 'package:path_provider/path_provider.dart';
 /// 保存在独立文件中而非 `SharedPreferences`，避免冷启动时把大段离线页面/图片载入内存，
 /// 同时不会被「清理网页与临时缓存」误删。
 class StudentCardSnapshot {
+  static const int currentCacheVersion = 2;
+
   const StudentCardSnapshot({
     required this.savedAt,
     required this.html,
     required this.plainText,
     required this.sourceUrl,
+    this.cacheVersion = currentCacheVersion,
   });
 
   final DateTime savedAt;
   final String html;
   final String plainText;
   final String sourceUrl;
+  final int cacheVersion;
 
   Map<String, dynamic> toJson() => {
+        'cacheVersion': cacheVersion,
         'savedAt': savedAt.millisecondsSinceEpoch,
         'html': html,
         'plainText': plainText,
@@ -35,6 +40,7 @@ class StudentCardSnapshot {
       return null;
     }
     return StudentCardSnapshot(
+      cacheVersion: (json['cacheVersion'] as num?)?.toInt() ?? 1,
       savedAt: DateTime.fromMillisecondsSinceEpoch(savedAtMs),
       html: html,
       plainText: (json['plainText'] as String?) ?? '',
@@ -48,7 +54,7 @@ class StudentCardCacheStore {
 
   final Directory? overrideDirectory;
 
-  static const int _maxHtmlLength = 3 * 1024 * 1024; // 3 MB 防御上限
+  static const int _maxHtmlLength = 5 * 1024 * 1024; // 5 MB 防御上限（含 base64 内联证件照）
 
   static const List<String> _invalidMarkers = [
     '统一身份认证',
@@ -151,6 +157,11 @@ class StudentCardCacheStore {
       if (decoded is! Map<String, dynamic>) return null;
       final snapshot = StudentCardSnapshot.fromJson(decoded);
       if (snapshot == null) return null;
+      // 旧版本缓存未内联跨域 CSS background-image 证件照，自动失效以便重新拉取完整版。
+      if (snapshot.cacheVersion < StudentCardSnapshot.currentCacheVersion) {
+        await clear(username);
+        return null;
+      }
       // 自动清理历史版本误缓存的登录页/异常页，确保下次直接拉取真实学生证。
       if (!isLikelyValidCardContent(
         text: snapshot.plainText,

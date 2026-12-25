@@ -2,6 +2,7 @@ part of 'schedule_screen.dart';
 
 class _WeekScheduleGridView extends StatefulWidget {
   final ValueNotifier<int> selectedWeekNotifier;
+  final ValueNotifier<DateTime> nowNotifier;
   final Map<String, String> primarySelections;
   final Future<void> Function({
     required String groupKey,
@@ -13,6 +14,7 @@ class _WeekScheduleGridView extends StatefulWidget {
   const _WeekScheduleGridView({
     super.key,
     required this.selectedWeekNotifier,
+    required this.nowNotifier,
     required this.primarySelections,
     required this.onPrimaryChanged,
     required this.isEditing,
@@ -248,21 +250,25 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
     required Color bgColor,
     required double cardOpacity,
     required int groupLength,
+    required bool isNowActive,
+    required Color highlightColor,
   }) {
     const textColor = Colors.white;
     final hasConflict = groupLength > 1;
-    return Container(
-      margin: const EdgeInsets.all(1),
+    final innerBox = Container(
+      margin: isNowActive ? const EdgeInsets.all(1.5) : const EdgeInsets.all(1),
       decoration: BoxDecoration(
         color: bgColor.withValues(alpha: cardOpacity),
         borderRadius: BorderRadius.circular(4),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.1),
-            blurRadius: 2,
-            offset: const Offset(0, 1),
-          )
-        ],
+        boxShadow: isNowActive
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.1),
+                  blurRadius: 2,
+                  offset: const Offset(0, 1),
+                )
+              ],
       ),
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
       child: Stack(
@@ -308,9 +314,46 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                   ),
                 ),
               ),
+            )
+          else if (isNowActive)
+            Positioned(
+              right: 1,
+              top: 1,
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: highlightColor,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: highlightColor.withValues(alpha: 0.8),
+                      blurRadius: 4,
+                    ),
+                  ],
+                ),
+              ),
             ),
         ],
       ),
+    );
+
+    if (!isNowActive) return innerBox;
+
+    return Container(
+      margin: const EdgeInsets.all(0.5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: highlightColor, width: 2.0),
+        boxShadow: [
+          BoxShadow(
+            color: highlightColor.withValues(alpha: 0.45),
+            blurRadius: 6,
+            spreadRadius: 0.5,
+          ),
+        ],
+      ),
+      child: innerBox,
     );
   }
 
@@ -387,80 +430,85 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
     const double cellHeight = 60.0;
     final startDay =
         dataState.startDay != null ? DateTime.tryParse(dataState.startDay!) : null;
-    final todayWeekdayIndex = DateTime.now().weekday - 1;
     final gridLineColor =
         effectiveIsDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05);
 
     return Column(
       children: [
-        // 顶部星期与日期行：仅此行监听 selectedWeekNotifier，翻周时不触发下方 PageView 重建。
-        ValueListenableBuilder<int>(
-          valueListenable: widget.selectedWeekNotifier,
-          builder: (context, selectedWeek, _) {
-            final weekOffset = (selectedWeek - 1) * 7;
-            return Row(
-              children: [
-                SizedBox(width: timeColumnWidth),
-                ...List.generate(7, (index) {
-                  final isToday = todayWeekdayIndex == index &&
-                      dataState.currentWeek == selectedWeek;
-                  String dateStr = '';
-                  if (startDay != null) {
-                    final dayDate =
-                        startDay.add(Duration(days: weekOffset + index));
-                    dateStr = '${dayDate.month}/${dayDate.day}';
-                  }
-                  return SizedBox(
-                    width: dayCellWidth,
-                    height: 56,
-                    child: Center(
-                      child: AnimatedContainer(
-                        duration: AppMotion.fast,
-                        curve: AppMotion.easeOut,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isToday
-                              ? theme.colorScheme.primary
-                                  .withValues(alpha: 0.12)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '周${_kScheduleWeekDayLabels[index]}',
-                              style: TextStyle(
-                                fontWeight: isToday
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
-                                color: isToday
-                                    ? theme.colorScheme.primary
-                                    : primaryTextColor(),
-                                fontSize: 13,
-                              ),
+        // 顶部星期与日期行：仅此行监听 selectedWeekNotifier 与 nowNotifier，翻周时不触发下方 PageView 重建。
+        ValueListenableBuilder<DateTime>(
+          valueListenable: widget.nowNotifier,
+          builder: (context, now, _) {
+            final todayWeekdayIndex = now.weekday - 1;
+            return ValueListenableBuilder<int>(
+              valueListenable: widget.selectedWeekNotifier,
+              builder: (context, selectedWeek, _) {
+                final weekOffset = (selectedWeek - 1) * 7;
+                return Row(
+                  children: [
+                    SizedBox(width: timeColumnWidth),
+                    ...List.generate(7, (index) {
+                      final isToday = todayWeekdayIndex == index &&
+                          dataState.currentWeek == selectedWeek;
+                      String dateStr = '';
+                      if (startDay != null) {
+                        final dayDate =
+                            startDay.add(Duration(days: weekOffset + index));
+                        dateStr = '${dayDate.month}/${dayDate.day}';
+                      }
+                      return SizedBox(
+                        width: dayCellWidth,
+                        height: 56,
+                        child: Center(
+                          child: AnimatedContainer(
+                            duration: AppMotion.fast,
+                            curve: AppMotion.easeOut,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
                             ),
-                            if (dateStr.isNotEmpty)
-                              Text(
-                                dateStr,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: isToday
-                                      ? theme.colorScheme.primary
-                                          .withValues(alpha: 0.85)
-                                      : tertiaryTextColor(),
+                            decoration: BoxDecoration(
+                              color: isToday
+                                  ? theme.colorScheme.primary
+                                      .withValues(alpha: 0.12)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '周${_kScheduleWeekDayLabels[index]}',
+                                  style: TextStyle(
+                                    fontWeight: isToday
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                    color: isToday
+                                        ? theme.colorScheme.primary
+                                        : primaryTextColor(),
+                                    fontSize: 13,
+                                  ),
                                 ),
-                              ),
-                          ],
+                                if (dateStr.isNotEmpty)
+                                  Text(
+                                    dateStr,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: isToday
+                                          ? theme.colorScheme.primary
+                                              .withValues(alpha: 0.85)
+                                          : tertiaryTextColor(),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  );
-                }),
-              ],
+                      );
+                    }),
+                  ],
+                );
+              },
             );
           },
         ),
@@ -484,9 +532,14 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
               final occupied = widget.isEditing
                   ? _occupiedSlotsForWeek(schedule, weekNumber)
                   : const <(int, int)>{};
+              final highlightColor =
+                  isDark ? Colors.amberAccent : theme.colorScheme.primary;
 
               return RepaintBoundary(
-                child: SingleChildScrollView(
+                child: ValueListenableBuilder<DateTime>(
+                  valueListenable: widget.nowNotifier,
+                  builder: (context, now, _) {
+                return SingleChildScrollView(
                 padding: EdgeInsets.only(
                   bottom: MediaQuery.paddingOf(context).bottom,
                 ),
@@ -497,33 +550,65 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                     Column(
                       children: List.generate(maxPeriod, (index) {
                         final period = index + 1;
+                        final isCurrentPeriod = weekNumber ==
+                                dataState.currentWeek &&
+                            PeriodTimeTable.isPeriodActive(
+                              period,
+                              now: now,
+                              campus: dataState.campus,
+                            );
                         return SizedBox(
                           width: timeColumnWidth,
                           height: cellHeight,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                '$period',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                  color: secondaryTextColor(),
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 2,
+                              vertical: 3,
+                            ),
+                            decoration: isCurrentPeriod
+                                ? BoxDecoration(
+                                    color: theme.colorScheme.primary.withValues(
+                                      alpha: effectiveIsDark ? 0.24 : 0.14,
+                                    ),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: theme.colorScheme.primary,
+                                      width: 1.5,
+                                    ),
+                                  )
+                                : null,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '$period',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: isCurrentPeriod
+                                        ? theme.colorScheme.primary
+                                        : secondaryTextColor(),
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                PeriodTimeTable.formatScheduleCell(
-                                  period,
-                                  campus: dataState.campus,
+                                Text(
+                                  PeriodTimeTable.formatScheduleCell(
+                                    period,
+                                    campus: dataState.campus,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: isCurrentPeriod
+                                        ? FontWeight.w600
+                                        : FontWeight.normal,
+                                    color: isCurrentPeriod
+                                        ? theme.colorScheme.primary
+                                        : tertiaryTextColor(),
+                                    height: 1.1,
+                                  ),
                                 ),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 9,
-                                  color: tertiaryTextColor(),
-                                  height: 1.1,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         );
                       }),
@@ -635,12 +720,25 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                               final cellBoxHeight =
                                   (primary.endUnit - primary.startUnit + 1) *
                                       cellHeight;
+                              final isNowActive = PeriodTimeTable.isCourseActive(
+                                dayIndex: primary.dayIndex,
+                                startUnit: primary.startUnit,
+                                endUnit: primary.endUnit,
+                                occursInCurrentWeek:
+                                    primary.occursInWeek(weekNumber),
+                                viewingWeek: weekNumber,
+                                currentWeek: dataState.currentWeek,
+                                now: now,
+                                campus: dataState.campus,
+                              );
 
                               final courseBox = _buildGridCourseContent(
                                 primary: primary,
                                 bgColor: bgColor,
                                 cardOpacity: wpState.gridCardOpacity,
                                 groupLength: group.length,
+                                isNowActive: isNowActive,
+                                highlightColor: highlightColor,
                               );
 
                               if (!widget.isEditing) {
@@ -734,7 +832,9 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                     ),
                   ],
                 ),
-              ),
+              );
+                  },
+                ),
               );
             },
             ),

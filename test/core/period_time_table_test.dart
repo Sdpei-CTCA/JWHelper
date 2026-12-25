@@ -192,4 +192,156 @@ void main() {
       expect(PeriodTimeTable.sessionForPeriod(10), ClassSession.afternoon);
     });
   });
+
+  group('isPeriodActive / isCourseActive', () {
+    test('isPeriodActive 精确匹配首尾分钟并区分济南/日照晚间作息', () {
+      // 2026-12-21 是周一
+      expect(
+        PeriodTimeTable.isPeriodActive(
+          1,
+          now: DateTime(2026, 12, 21, 8, 0),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isTrue,
+      );
+      expect(
+        PeriodTimeTable.isPeriodActive(
+          1,
+          now: DateTime(2026, 12, 21, 8, 40),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isTrue,
+      );
+      expect(
+        PeriodTimeTable.isPeriodActive(
+          1,
+          now: DateTime(2026, 12, 21, 8, 41),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isFalse,
+      );
+
+      // 济南第 11 节为 18:30-19:10；日照第 11 节为 19:00-19:40
+      final t1845 = DateTime(2026, 12, 21, 18, 45);
+      expect(
+        PeriodTimeTable.isPeriodActive(
+          11,
+          now: t1845,
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isTrue,
+      );
+      expect(
+        PeriodTimeTable.isPeriodActive(
+          11,
+          now: t1845,
+          campus: PeriodTimeTable.campusRizhao,
+        ),
+        isFalse,
+      );
+      expect(
+        PeriodTimeTable.isPeriodActive(
+          10,
+          now: DateTime(2026, 12, 21, 17, 20),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isFalse,
+      );
+      expect(
+        PeriodTimeTable.isPeriodActive(
+          10,
+          now: DateTime(2026, 12, 21, 17, 20),
+          campus: PeriodTimeTable.campusRizhao,
+        ),
+        isTrue,
+      );
+    });
+
+    test('isCourseActive 在连堂课课间 5 分钟内保持高亮，非本周/非当天/无效周次返回 false', () {
+      // 周一第 1-2 节：08:00 - 09:25，课间 08:42 仍应高亮
+      expect(
+        PeriodTimeTable.isCourseActive(
+          dayIndex: 0,
+          startUnit: 1,
+          endUnit: 2,
+          occursInCurrentWeek: true,
+          viewingWeek: 10,
+          currentWeek: 10,
+          now: DateTime(2026, 12, 21, 8, 42),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isTrue,
+      );
+      // 课程结束后不高亮
+      expect(
+        PeriodTimeTable.isCourseActive(
+          dayIndex: 0,
+          startUnit: 1,
+          endUnit: 2,
+          occursInCurrentWeek: true,
+          viewingWeek: 10,
+          currentWeek: 10,
+          now: DateTime(2026, 12, 21, 9, 26),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isFalse,
+      );
+      // 查看其他周次
+      expect(
+        PeriodTimeTable.isCourseActive(
+          dayIndex: 0,
+          startUnit: 1,
+          endUnit: 2,
+          occursInCurrentWeek: true,
+          viewingWeek: 11,
+          currentWeek: 10,
+          now: DateTime(2026, 12, 21, 8, 10),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isFalse,
+      );
+      // 星期不匹配
+      expect(
+        PeriodTimeTable.isCourseActive(
+          dayIndex: 1,
+          startUnit: 1,
+          endUnit: 2,
+          occursInCurrentWeek: true,
+          viewingWeek: 10,
+          currentWeek: 10,
+          now: DateTime(2026, 12, 21, 8, 10),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isFalse,
+      );
+      // 本周无此课
+      expect(
+        PeriodTimeTable.isCourseActive(
+          dayIndex: 0,
+          startUnit: 1,
+          endUnit: 2,
+          occursInCurrentWeek: false,
+          viewingWeek: 10,
+          currentWeek: 10,
+          now: DateTime(2026, 12, 21, 8, 10),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isFalse,
+      );
+      // currentWeek <= 0
+      expect(
+        PeriodTimeTable.isCourseActive(
+          dayIndex: 0,
+          startUnit: 1,
+          endUnit: 2,
+          occursInCurrentWeek: true,
+          viewingWeek: 1,
+          currentWeek: 0,
+          now: DateTime(2026, 12, 21, 8, 10),
+          campus: PeriodTimeTable.campusJinan,
+        ),
+        isFalse,
+      );
+    });
+  });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -362,12 +363,18 @@ class ScheduleScreen extends StatefulWidget {
   State<ScheduleScreen> createState() => _ScheduleScreenState();
 }
 
-class _ScheduleScreenState extends State<ScheduleScreen> {
+class _ScheduleScreenState extends State<ScheduleScreen>
+    with WidgetsBindingObserver {
   Map<String, String> _primarySelections = {};
+  final ValueNotifier<DateTime> _nowNotifier =
+      ValueNotifier<DateTime>(DateTime.now());
+  Timer? _clockTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startClockTimer();
     _loadConflictSelections();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -377,6 +384,52 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         data.loadSchedule();
       }
     });
+  }
+
+  void _refreshClock() {
+    final next = DateTime.now();
+    final prev = _nowNotifier.value;
+    if (next.minute != prev.minute ||
+        next.hour != prev.hour ||
+        next.day != prev.day ||
+        next.month != prev.month ||
+        next.year != prev.year) {
+      _nowNotifier.value = next;
+    }
+  }
+
+  void _startClockTimer() {
+    _clockTimer?.cancel();
+    _clockTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _refreshClock(),
+    );
+  }
+
+  void _stopClockTimer() {
+    _clockTimer?.cancel();
+    _clockTimer = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshClock();
+      _startClockTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _stopClockTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopClockTimer();
+    _nowNotifier.dispose();
+    super.dispose();
   }
 
   Future<void> _loadConflictSelections() async {
@@ -589,6 +642,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                   key: const ValueKey('grid'),
                                   selectedWeekNotifier:
                                       widget.selectedWeekNotifier,
+                                  nowNotifier: _nowNotifier,
                                   primarySelections: _primarySelections,
                                   onPrimaryChanged: _updatePrimarySelection,
                                   isEditing: isEditing,
@@ -596,6 +650,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                 )
                               : _ScheduleListTabView(
                                   key: const ValueKey('list'),
+                                  nowNotifier: _nowNotifier,
                                   primarySelections: _primarySelections,
                                   onPrimaryChanged: _updatePrimarySelection,
                                   isEditing: isEditing,
@@ -619,12 +674,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 class _ScheduleListTabView extends StatelessWidget {
   const _ScheduleListTabView({
     super.key,
+    required this.nowNotifier,
     required this.primarySelections,
     required this.onPrimaryChanged,
     required this.isEditing,
     required this.onEnterEditMode,
   });
 
+  final ValueNotifier<DateTime> nowNotifier;
   final Map<String, String> primarySelections;
   final Future<void> Function({
     required String groupKey,
@@ -698,6 +755,7 @@ class _ScheduleListTabView extends StatelessWidget {
               children: List.generate(7, (dayIndex) {
                 return _DayScheduleView(
                   dayIndex: dayIndex,
+                  nowNotifier: nowNotifier,
                   primarySelections: primarySelections,
                   onPrimaryChanged: onPrimaryChanged,
                   isEditing: isEditing,

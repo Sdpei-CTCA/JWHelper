@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -7,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:JWHelper/features/schedule/presentation/widgets/schedule_more_fab.dart';
 import 'package:JWHelper/features/student_card/data/student_card_cache_store.dart';
+import 'package:JWHelper/features/student_card/presentation/student_card_screen.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 
 void main() {
@@ -115,6 +117,100 @@ void main() {
       await store.save('20230001', badLoginSnapshot);
 
       expect(await store.read('20230001'), isNull);
+    });
+
+    test('read 自动失效旧版 v1 缓存（无内联证件照），并保留 v2 cacheVersion', () async {
+      final tmpDir = await Directory.systemTemp.createTemp('student_card_ver_');
+      addTearDown(() async {
+        if (await tmpDir.exists()) {
+          await tmpDir.delete(recursive: true);
+        }
+      });
+
+      final store = StudentCardCacheStore(overrideDirectory: tmpDir);
+      final cacheDir = Directory('${tmpDir.path}${Platform.pathSeparator}student_card');
+      await cacheDir.create(recursive: true);
+      final v1File = File('${cacheDir.path}${Platform.pathSeparator}card_20230002.json');
+      await v1File.writeAsString(
+        jsonEncode({
+          'savedAt': DateTime(2026, 12, 23, 18, 0).millisecondsSinceEpoch,
+          'html': '<!DOCTYPE html><html><body><div>山东体育学院 数字学生证 张三 20230002</div></body></html>'
+              '<!-- padding to exceed min html length threshold cleanly -->',
+          'plainText': '山东体育学院 数字学生证 张三 20230002',
+          'sourceUrl': StudentCardScreen.studentCardUrl,
+        }),
+      );
+
+      expect(await store.read('20230002'), isNull);
+      expect(await v1File.exists(), isFalse);
+
+      final v2Snapshot = StudentCardSnapshot(
+        savedAt: DateTime(2026, 12, 26, 9, 0),
+        html: '<!DOCTYPE html><html><body><div>山东体育学院 数字学生证 张三 20230002'
+            '<div style="background-image:url(data:image/png;base64,AAAA)"></div></div></body></html>'
+            '<!-- padding to exceed min html length threshold cleanly -->',
+        plainText: '山东体育学院 数字学生证 张三 20230002',
+        sourceUrl: StudentCardScreen.studentCardUrl,
+      );
+      expect(await store.save('20230002', v2Snapshot), isTrue);
+      final restored = await store.read('20230002');
+      expect(restored, isNotNull);
+      expect(restored!.cacheVersion, StudentCardSnapshot.currentCacheVersion);
+    });
+
+    test('detectImageMime 识别 PNG/JPEG/WebP/SVG 与响应头优先级', () {
+      expect(
+        StudentCardScreen.detectImageMime(
+          const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+        ),
+        'image/png',
+      );
+      expect(
+        StudentCardScreen.detectImageMime(const [0xFF, 0xD8, 0xFF, 0xE0]),
+        'image/jpeg',
+      );
+      expect(
+        StudentCardScreen.detectImageMime(
+          const [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50],
+        ),
+        'image/webp',
+      );
+      expect(
+        StudentCardScreen.detectImageMime(utf8.encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')),
+        'image/svg+xml',
+      );
+      expect(
+        StudentCardScreen.detectImageMime(
+          const [0xFF, 0xD8, 0xFF],
+          contentType: 'image/png; charset=utf-8',
+        ),
+        'image/png',
+      );
+    });
+
+    test('replaceImageUrlsWithDataUris 替换原始URL、&amp;转义URL及CSS background-image并按最长优先', () {
+      const shortUrl = 'https://cloudtopapi.sdpei.edu.cn/files/photo';
+      const longUrl = 'https://cloudtopapi.sdpei.edu.cn/files/photo?a=1&b=2';
+      const shortData = 'data:image/jpeg;base64,SHORT';
+      const longData = 'data:image/png;base64,LONG';
+
+      const html =
+          '<div style="background-image:url(\'$longUrl\')"></div>'
+          '<img src="https://cloudtopapi.sdpei.edu.cn/files/photo?a=1&amp;b=2"/>'
+          '<img src="$shortUrl"/>';
+
+      final result = StudentCardScreen.replaceImageUrlsWithDataUris(
+        html,
+        {
+          shortUrl: shortData,
+          longUrl: longData,
+        },
+      );
+
+      expect(result, contains("background-image:url('$longData')"));
+      expect(result, contains('<img src="$longData"/>'));
+      expect(result, contains('<img src="$shortData"/>'));
+      expect(result, isNot(contains('cloudtopapi.sdpei.edu.cn')));
     });
   });
 

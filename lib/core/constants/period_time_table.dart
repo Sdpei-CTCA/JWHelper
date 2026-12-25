@@ -135,6 +135,43 @@ class PeriodTimeTable {
     return ClassSession.evening;
   }
 
+  /// 判断给定时间是否处于指定节次的上课时间段内（含首尾分钟）。
+  static bool isPeriodActive(
+    int period, {
+    required DateTime now,
+    required String campus,
+  }) {
+    final start = periodStartMinutes(period, campus: campus);
+    final end = periodEndMinutes(period, campus: campus);
+    if (start == null || end == null) return false;
+    final nowMinutes = now.hour * 60 + now.minute;
+    return nowMinutes >= start && nowMinutes <= end;
+  }
+
+  /// 判断某门课程在当前手机时间是否正在上课。
+  ///
+  /// 使用 `startUnit` 的上课时间到 `endUnit` 的下课时间，使连堂课在课间 5 分钟内仍保持高亮。
+  static bool isCourseActive({
+    required int dayIndex,
+    required int startUnit,
+    required int endUnit,
+    required bool occursInCurrentWeek,
+    required int viewingWeek,
+    required int currentWeek,
+    required DateTime now,
+    required String campus,
+  }) {
+    if (currentWeek <= 0 || viewingWeek != currentWeek || !occursInCurrentWeek) {
+      return false;
+    }
+    if (dayIndex != now.weekday - 1) return false;
+    final start = periodStartMinutes(startUnit, campus: campus);
+    final end = periodEndMinutes(endUnit, campus: campus);
+    if (start == null || end == null) return false;
+    final nowMinutes = now.hour * 60 + now.minute;
+    return nowMinutes >= start && nowMinutes <= end;
+  }
+
   static String _shortTime(int minutes) {
     final hour = minutes ~/ 60;
     final minute = minutes % 60;

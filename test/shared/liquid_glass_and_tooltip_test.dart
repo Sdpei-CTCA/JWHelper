@@ -120,6 +120,37 @@ void main() {
     expect(find.text('成绩'), findsOneWidget);
   });
 
+  testWidgets('LiquidGlassAppBarBackground uses frosted BackdropFilter at opacity > 0 and shrinks at 0',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: const Scaffold(
+          appBar: PreferredSize(
+            preferredSize: Size.fromHeight(56),
+            child: LiquidGlassAppBarBackground(opacity: 0.6),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: const Scaffold(
+          appBar: PreferredSize(
+            preferredSize: Size.fromHeight(56),
+            child: LiquidGlassAppBarBackground(opacity: 0.0),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
   test('StorageCleanupService.formatBytes formats KB and MB cleanly', () {
     expect(StorageCleanupService.formatBytes(0), '0 KB');
     expect(StorageCleanupService.formatBytes(512 * 1024), '512 KB');

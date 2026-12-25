@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:JWHelper/features/auth/presentation/auth_provider.dart';
@@ -30,16 +32,37 @@ Future<void> main() async {
 
   ApiClient.onSessionExpired = SessionExpiredCoordinator.handle;
 
-  // 单次快速读取本地 SharedPreferences（~4ms），同步注入主题/壁纸/课表缓存与视图模式，
-  // 让 Flutter 第 1 帧直接呈现完整主页面，彻底消除冷启动白屏、主题闪烁与列表/网格跳变。
-  SharedPreferences? initialPrefs;
-  try {
-    initialPrefs = await SharedPreferences.getInstance();
-  } catch (e) {
-    debugPrint('Preflight SharedPreferences failed: $e');
-  }
+  // 并行快速读取本地 SharedPreferences 与应用 Support 目录（~4ms），
+  // 同步注入主题/壁纸（自动修复 iOS 更新后沙盒容器 UUID 变更）/课表缓存与视图模式，
+  // 让 Flutter 第 1 帧直接呈现完整主页面。
+  final results = await Future.wait<Object?>([
+    SharedPreferences.getInstance().then<Object?>(
+      (v) => v,
+      onError: (Object e) {
+        debugPrint('Preflight SharedPreferences failed: $e');
+        return null;
+      },
+    ),
+    if (!kIsWeb)
+      getApplicationSupportDirectory().then<Object?>(
+        (d) => d.path,
+        onError: (Object e) {
+          debugPrint('Preflight support directory failed: $e');
+          return null;
+        },
+      )
+    else
+      Future<Object?>.value(null),
+  ]);
+  final initialPrefs = results[0] as SharedPreferences?;
+  final appSupportDirPath = results[1] as String?;
 
-  runApp(MyApp(initialPrefs: initialPrefs));
+  runApp(
+    MyApp(
+      initialPrefs: initialPrefs,
+      appSupportDirPath: appSupportDirPath,
+    ),
+  );
 
   // 非首屏关键初始化延后到首帧渲染完成后的空闲窗口执行，避免阻塞冷启动主线程。
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -85,9 +108,14 @@ class _TooltipDismissNavigatorObserver extends NavigatorObserver {
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({super.key, this.initialPrefs});
+  const MyApp({
+    super.key,
+    this.initialPrefs,
+    this.appSupportDirPath,
+  });
 
   final SharedPreferences? initialPrefs;
+  final String? appSupportDirPath;
 
   @override
   Widget build(BuildContext context) {
@@ -106,7 +134,10 @@ class MyApp extends StatelessWidget {
           create: (_) => ThemeProvider(initialPrefs: prefs),
         ),
         ChangeNotifierProvider(
-          create: (_) => WallpaperProvider(initialPrefs: prefs),
+          create: (_) => WallpaperProvider(
+            initialPrefs: prefs,
+            appSupportDirPath: appSupportDirPath,
+          ),
         ),
         ChangeNotifierProxyProvider<AuthProvider, DataProvider>(
           create: (_) => DataProvider(initialPrefs: prefs),

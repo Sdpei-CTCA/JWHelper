@@ -168,4 +168,33 @@ void main() {
     expect(env.editingNotifier.value, isTrue);
     expect(find.text('添加上午课程'), findsOneWidget);
   });
+
+  testWidgets('toggling grid <-> list keeps both views mounted cleanly without errors',
+      (tester) async {
+    final env = await _pumpScheduleScreen(
+      tester,
+      isGrid: true,
+      termUnavailable: false,
+    );
+    addTearDown(() {
+      env.isGridNotifier.dispose();
+      env.selectedWeekNotifier.dispose();
+      env.editingNotifier.dispose();
+    });
+
+    expect(find.byType(PageView), findsOneWidget);
+
+    env.isGridNotifier.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('今天没有课哦 ~'), findsOneWidget);
+
+    // 切回网格再切回列表，确认 Offstage 保活无报错且状态正常
+    env.isGridNotifier.value = true;
+    await tester.pumpAndSettle();
+    expect(find.byType(PageView), findsOneWidget);
+
+    env.isGridNotifier.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('今天没有课哦 ~'), findsOneWidget);
+  });
 }

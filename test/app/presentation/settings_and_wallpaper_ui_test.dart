@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:JWHelper/app/presentation/home_settings_sheet.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
+import 'package:JWHelper/core/security/smart_sdpei_biometric_guard.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
 import 'package:JWHelper/features/notice/presentation/notice_entry_style.dart';
 import 'package:JWHelper/features/schedule/presentation/wallpaper_settings_screen.dart';
@@ -50,6 +51,9 @@ void main() {
     expect(find.text('外观与显示'), findsOneWidget);
     expect(find.text('课表与校园'), findsOneWidget);
 
+    await tester.scrollUntilVisible(find.text('图书封面自动获取'), 200);
+    expect(find.text('图书封面自动获取'), findsOneWidget);
+
     await tester.scrollUntilVisible(find.text('通知与提醒'), 200);
     expect(find.text('通知与提醒'), findsOneWidget);
 
@@ -58,6 +62,36 @@ void main() {
 
     await tester.scrollUntilVisible(find.text('关于与反馈'), 200);
     expect(find.text('关于与反馈'), findsOneWidget);
+  });
+
+  testWidgets('HomeSettingsSheet 在挂载生物识别守卫时展示智慧山体验证开关',
+      (tester) async {
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(create: (_) => ThemeProvider()),
+          ChangeNotifierProvider(create: (_) => DataProvider()),
+          ChangeNotifierProvider(create: (_) => AttendanceProvider()),
+          ChangeNotifierProvider(create: (_) => SmartSdpeiBiometricGuard()),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: HomeSettingsSheet(
+              currentVersion: '1.5.4',
+              onRestoreSchedule: () {},
+              onCheckUpdate: () {},
+              onLogout: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('进入应用前验证'), 200);
+    expect(find.text('进入应用前验证'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('访问智慧山体前验证'), 200);
+    expect(find.text('访问智慧山体前验证'), findsOneWidget);
   });
 
   testWidgets('WallpaperSettingsScreen 展示 4 个分组卡片并可调节顶底栏不透明度',

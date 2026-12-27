@@ -6,6 +6,9 @@
     <init>();
 }
 
+# 保留宿主 Activity 与原生 MethodChannel 入口（小组件权限、指纹/人脸验证）
+-keep class edu.sdpei.JWSystem.MainActivity { *; }
+
 # Release 包移除冗余的 Android 调试级日志调用（保留 w/e 以便排查线上异常）
 -assumenosideeffects class android.util.Log {
     public static int v(...);

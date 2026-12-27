@@ -37,6 +37,7 @@ class ScheduleWallpaperLayer extends StatelessWidget {
           ),
           gaplessPlayback: true,
           cacheWidth: cacheWidth,
+          filterQuality: FilterQuality.low,
           errorBuilder: (_, __, ___) => const SizedBox.shrink(),
         ),
       ),

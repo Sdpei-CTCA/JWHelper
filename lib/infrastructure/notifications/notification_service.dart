@@ -1,6 +1,7 @@
 import 'package:JWHelper/app/domain/upcoming_exam_selector.dart';
 import 'package:JWHelper/core/constants/period_time_table.dart';
 import 'package:JWHelper/features/exam/domain/exam.dart';
+import 'package:JWHelper/features/library/domain/borrow_record.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_10y.dart' as tz;
@@ -28,13 +29,18 @@ class NotificationService {
   /// 点击「新通知」提醒后要跳转的目标（由 app 层打开通知中心）。
   static const String noticePayload = 'notice';
 
-  /// 通知 ID 区间划分，彻底避免课前提醒、考试提醒、公告通知、测试通知相互覆盖。
+  /// 点击「还书到期提醒」后要跳转的目标（由 app 层打开图书馆「我的借阅」Tab）。
+  static const String libraryBorrowPayload = 'library_borrow';
+
+  /// 通知 ID 区间划分，彻底避免课前提醒、考试提醒、公告通知、测试通知、还书提醒相互覆盖。
   static const int _classReminderIdMin = 10000;
   static const int _classReminderIdSpan = 79000; // [10000, 88999]
   static const int _examReminderIdMin = 89000;
   static const int _examReminderIdSpan = 2000; // [89000, 90999]
   static const int _noticeSummaryId = 91000;
   static const int _testNotificationId = 92000;
+  static const int _borrowReminderIdMin = 93000;
+  static const int _borrowReminderIdSpan = 2000; // [93000, 94999]
 
   static const String _scheduleCountKey = 'class_reminder_count';
   static const String _nextReminderKey = 'class_reminder_next_at';
@@ -46,6 +52,15 @@ class NotificationService {
   static const String _examNextReminderKey = 'exam_reminder_next_at';
   static const String _examScheduledIdsKey = 'exam_reminder_notification_ids';
   static const String _examFingerprintKey = 'exam_reminder_fingerprint';
+
+  static const String _borrowEnabledKey = 'library_borrow_reminder_enabled';
+  static const String _borrowCountKey = 'library_borrow_reminder_count';
+  static const String _borrowNextReminderKey =
+      'library_borrow_reminder_next_at';
+  static const String _borrowScheduledIdsKey =
+      'library_borrow_reminder_notification_ids';
+  static const String _borrowFingerprintKey =
+      'library_borrow_reminder_fingerprint';
 
   /// 用户点击通知时回调 payload，由 app 层负责导航。
   static void Function(String? payload)? onNotificationSelected;
@@ -127,6 +142,15 @@ class NotificationService {
         'notice_channel',
         '通知公告',
         description: '学校发布新通知公告时及时推送提醒',
+        importance: Importance.high,
+        playSound: true,
+        enableVibration: true,
+        showBadge: true,
+      ),
+      AndroidNotificationChannel(
+        'library_borrow_reminder_channel',
+        '还书到期提醒',
+        description: '图书馆借阅到期前提醒，避免产生超期费用',
         importance: Importance.high,
         playSound: true,
         enableVibration: true,
@@ -239,11 +263,11 @@ class NotificationService {
     return candidate;
   }
 
-  /// 为即将到来的考试规划提醒（考前一天 20:00 + 开考前 30 分钟），上限默认 16 条以兼顾 iOS 64 条上限。
+  /// 为即将到来的考试规划提醒（考前一天 20:00 + 开考前 30 分钟），上限默认 14 条以兼顾 iOS 64 条上限。
   static List<ExamReminderPlan> buildExamReminderPlans(
     List<Exam> exams, {
     DateTime? now,
-    int maxCount = 16,
+    int maxCount = 14,
   }) {
     final current = now ?? DateTime.now();
     final horizon = current.add(const Duration(days: 60));
@@ -310,6 +334,99 @@ class NotificationService {
     return plans;
   }
 
+  /// 计算稳定的还书提醒通知 ID（固定在 [93000, 94999] 区间，不与课前/考试/公告/测试冲突）。
+  static int computeBorrowReminderId(DateTime reminderTime, Set<int> usedIds) {
+    final epochMinute = reminderTime.millisecondsSinceEpoch ~/ 60000;
+    var candidate =
+        _borrowReminderIdMin + (epochMinute % _borrowReminderIdSpan);
+    while (usedIds.contains(candidate)) {
+      candidate = _borrowReminderIdMin +
+          ((candidate - _borrowReminderIdMin + 1) % _borrowReminderIdSpan);
+    }
+    usedIds.add(candidate);
+    return candidate;
+  }
+
+  /// 为当前在借图书规划还书到期提醒（提前 3 天、提前 1 天与到期日 09:00），上限默认 8 条以严守 iOS 64 条上限。
+  static List<BorrowReminderPlan> buildBorrowReminderPlans(
+    List<BorrowRecord> borrows, {
+    DateTime? now,
+    int maxCount = 8,
+  }) {
+    final current = now ?? DateTime.now();
+    final seenBooks = <String>{};
+    final candidates = <({
+      DateTime scheduledAt,
+      String title,
+      String body,
+      int daysBefore,
+    })>[];
+
+    for (final record in borrows) {
+      if (record.isReturned) continue;
+      final dueMatch = RegExp(r'(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})')
+          .firstMatch(record.dueDate.trim());
+      if (dueMatch == null) continue;
+      final due = DateTime(
+        int.parse(dueMatch.group(1)!),
+        int.parse(dueMatch.group(2)!),
+        int.parse(dueMatch.group(3)!),
+      );
+      final bookName = record.title.trim().isEmpty ? '所借图书' : record.title.trim();
+      final dedupeKey = '$bookName|${record.dueDate.trim()}';
+      if (!seenBooks.add(dedupeKey)) continue;
+
+      final dueDayStart = DateTime(due.year, due.month, due.day, 9, 0);
+      final checkpoints = <(int daysBefore, String title, String body)>[
+        (
+          3,
+          '还书提前提醒',
+          '《$bookName》将于 ${record.dueDate} 到期（还剩 3 天），记得安排时间归还或续借。',
+        ),
+        (
+          1,
+          '明日还书提醒',
+          '《$bookName》将于明天（${record.dueDate}）到期，请及时归还以免产生逾期。',
+        ),
+        (
+          0,
+          '今日到期提醒',
+          '《$bookName》今天（${record.dueDate}）到期，请尽快前往图书馆归还或续借！',
+        ),
+      ];
+
+      for (final cp in checkpoints) {
+        final scheduledAt = dueDayStart.subtract(Duration(days: cp.$1));
+        if (scheduledAt.isAfter(current)) {
+          candidates.add((
+            scheduledAt: scheduledAt,
+            title: cp.$2,
+            body: cp.$3,
+            daysBefore: cp.$1,
+          ));
+        }
+      }
+    }
+
+    candidates.sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
+    final usedIds = <int>{};
+    final plans = <BorrowReminderPlan>[];
+    for (final item in candidates) {
+      if (plans.length >= maxCount) break;
+      final id = computeBorrowReminderId(item.scheduledAt, usedIds);
+      plans.add(
+        BorrowReminderPlan(
+          id: id,
+          scheduledAt: item.scheduledAt,
+          title: item.title,
+          body: item.body,
+          daysBefore: item.daysBefore,
+        ),
+      );
+    }
+    return plans;
+  }
+
   /// 生成未来两周课前提醒的确定性指纹，用于增量跳过重复排程。
   static String _computeBatchFingerprint(List<_PlannedReminder> plans) {
     if (plans.isEmpty) return 'empty';
@@ -344,6 +461,165 @@ class NotificationService {
   Future<void> setExamReminderEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_examEnabledKey, value);
+  }
+
+  Future<bool> get isBorrowReminderEnabled async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_borrowEnabledKey) ?? true;
+  }
+
+  Future<void> setBorrowReminderEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_borrowEnabledKey, value);
+  }
+
+  Future<void> scheduleBorrowReminders({
+    required List<BorrowRecord> borrows,
+    bool force = false,
+  }) {
+    final next = _scheduleQueue.then(
+      (_) => _scheduleBorrowRemindersInternal(borrows: borrows, force: force),
+    );
+    _scheduleQueue = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> _scheduleBorrowRemindersInternal({
+    required List<BorrowRecord> borrows,
+    bool force = false,
+  }) async {
+    if (!_pluginInitialized) await init();
+
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool(_borrowEnabledKey) ?? true)) {
+      await _cancelScheduledBorrowReminders(prefs: prefs);
+      await Future.wait([
+        _saveScheduledIds(const [], key: _borrowScheduledIdsKey, prefs: prefs),
+        _saveBorrowSummary(count: 0, nextAt: null, prefs: prefs),
+        prefs.remove(_borrowFingerprintKey),
+      ]);
+      return;
+    }
+
+    final plans = buildBorrowReminderPlans(borrows);
+    final nextFingerprint = _computeBatchFingerprint(
+      plans
+          .map(
+            (e) => _PlannedReminder(
+              id: e.id,
+              scheduledAt: e.scheduledAt,
+              body: '${e.title}|${e.body}',
+            ),
+          )
+          .toList(growable: false),
+    );
+    final prevFingerprint = prefs.getString(_borrowFingerprintKey);
+    if (!force && prevFingerprint == nextFingerprint) {
+      return;
+    }
+
+    final previousIds = _readSavedIds(prefs, key: _borrowScheduledIdsKey);
+    final nextIdSet = plans.map((e) => e.id).toSet();
+    final staleIds = previousIds.where((id) => !nextIdSet.contains(id)).toList();
+    if (staleIds.isNotEmpty) {
+      await _cancelIdsInBatches(staleIds);
+    }
+
+    if (plans.isEmpty) {
+      await Future.wait([
+        _saveScheduledIds(const [], key: _borrowScheduledIdsKey, prefs: prefs),
+        _saveBorrowSummary(count: 0, nextAt: null, prefs: prefs),
+        prefs.setString(_borrowFingerprintKey, nextFingerprint),
+      ]);
+      return;
+    }
+
+    await _ensureTimezoneInitialized();
+
+    final scheduledIds = <int>[];
+    DateTime? nextReminderAt;
+    var exactAllowed = true;
+
+    for (final plan in plans) {
+      try {
+        final usedExact = await _scheduleNotification(
+          id: plan.id,
+          title: plan.title,
+          body: plan.body,
+          payload: libraryBorrowPayload,
+          scheduledDate: plan.scheduledAt,
+          preferExact: exactAllowed,
+          channelId: 'library_borrow_reminder_channel',
+          channelName: '还书到期提醒',
+          channelDescription: '图书馆借阅到期前提醒，避免产生超期费用',
+          subText: plan.daysBefore == 0
+              ? '今日到期'
+              : '距离到期 ${plan.daysBefore} 天',
+        );
+        if (!usedExact) exactAllowed = false;
+        scheduledIds.add(plan.id);
+        if (nextReminderAt == null || plan.scheduledAt.isBefore(nextReminderAt)) {
+          nextReminderAt = plan.scheduledAt;
+        }
+      } catch (e) {
+        debugPrint('Schedule borrow reminder failed: $e');
+      }
+    }
+
+    await Future.wait([
+      _saveScheduledIds(
+        scheduledIds,
+        key: _borrowScheduledIdsKey,
+        prefs: prefs,
+      ),
+      _saveBorrowSummary(
+        count: scheduledIds.length,
+        nextAt: nextReminderAt,
+        prefs: prefs,
+      ),
+      prefs.setString(_borrowFingerprintKey, nextFingerprint),
+    ]);
+  }
+
+  Future<void> _saveBorrowSummary({
+    required int count,
+    required DateTime? nextAt,
+    SharedPreferences? prefs,
+  }) async {
+    final store = prefs ?? await SharedPreferences.getInstance();
+    await Future.wait([
+      store.setInt(_borrowCountKey, count),
+      if (nextAt == null)
+        store.remove(_borrowNextReminderKey)
+      else
+        store.setInt(_borrowNextReminderKey, nextAt.millisecondsSinceEpoch),
+    ]);
+  }
+
+  /// 撤销「还书到期提醒」，不影响课前提醒、考试提醒与公告通知。
+  Future<void> cancelBorrowReminders() {
+    final next = _scheduleQueue.then((_) async {
+      if (!_pluginInitialized) await init();
+      final prefs = await SharedPreferences.getInstance();
+      await _cancelScheduledBorrowReminders(prefs: prefs);
+      await Future.wait([
+        _saveBorrowSummary(count: 0, nextAt: null, prefs: prefs),
+        prefs.remove(_borrowFingerprintKey),
+      ]);
+    });
+    _scheduleQueue = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> _cancelScheduledBorrowReminders({
+    SharedPreferences? prefs,
+  }) async {
+    final store = prefs ?? await SharedPreferences.getInstance();
+    final ids = _readSavedIds(store, key: _borrowScheduledIdsKey);
+    if (ids.isNotEmpty) {
+      await _cancelIdsInBatches(ids);
+    }
+    await store.remove(_borrowScheduledIdsKey);
   }
 
   Future<void> scheduleExamReminders({
@@ -584,7 +860,7 @@ class NotificationService {
     final usedIds = <int>{};
     final plans = <_PlannedReminder>[];
     for (final entry in candidates) {
-      if (plans.length >= 48) break; // 与 16 条考试提醒共享 iOS 64 条本地通知上限
+      if (plans.length >= 42) break; // 与 14 条考试提醒、8 条还书提醒共享 iOS 64 条本地通知上限
       final id = computeReminderId(entry.reminderTime, usedIds);
       plans.add(_PlannedReminder(
         id: id,
@@ -935,6 +1211,22 @@ class ExamReminderPlan {
   final String title;
   final String body;
   final bool isPreDay;
+}
+
+class BorrowReminderPlan {
+  const BorrowReminderPlan({
+    required this.id,
+    required this.scheduledAt,
+    required this.title,
+    required this.body,
+    required this.daysBefore,
+  });
+
+  final int id;
+  final DateTime scheduledAt;
+  final String title;
+  final String body;
+  final int daysBefore;
 }
 
 class _PlannedReminder {

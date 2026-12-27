@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,8 +9,10 @@ import 'package:JWHelper/app/coordinators/evaluation_flow_coordinator.dart';
 import 'package:JWHelper/app/coordinators/home_navigation_coordinator.dart';
 import 'package:JWHelper/app/coordinators/logout_coordinator.dart';
 import 'package:JWHelper/app/presentation/home_settings_sheet.dart';
+import 'package:JWHelper/app/presentation/privacy_disclaimer_dialog.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
 import 'package:JWHelper/app/update/update_service.dart';
+import 'package:JWHelper/core/security/smart_sdpei_biometric_guard.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_screen.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_web_actions.dart';
@@ -17,6 +21,8 @@ import 'package:JWHelper/features/auth/presentation/login_screen.dart';
 import 'package:JWHelper/features/evaluation/presentation/evaluation_helper_screen.dart';
 import 'package:JWHelper/features/exam/presentation/exam_screen.dart';
 import 'package:JWHelper/features/grades/presentation/grades_screen.dart';
+import 'package:JWHelper/features/library/presentation/library_provider.dart';
+import 'package:JWHelper/features/library/presentation/library_screen.dart';
 import 'package:JWHelper/features/notice/presentation/notice_entry_button.dart';
 import 'package:JWHelper/features/notice/presentation/notice_entry_style.dart';
 import 'package:JWHelper/features/notice/presentation/notice_list_screen.dart';
@@ -29,13 +35,17 @@ import 'package:JWHelper/infrastructure/notifications/notification_service.dart'
 import 'package:JWHelper/infrastructure/platform/widget_permission_service.dart';
 import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:JWHelper/shared/theme/liquid_glass.dart';
+import 'package:JWHelper/shared/theme/wallpaper_adaptive_style.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, this.initialIsGrid});
+  const HomeScreen({super.key, this.initialIsGrid, this.initialPrefs});
 
   /// 冷启动预读的课表视图模式（列表 / 周网格），避免首帧后再切换造成跳变。
   final bool? initialIsGrid;
+
+  /// 冷启动预读的 SharedPreferences，避免首帧后多次重复异步读取。
+  final SharedPreferences? initialPrefs;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -46,7 +56,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// 底部 5 个 Tab 均采用首次访问后懒挂载保活，切走时用 Offstage + TickerMode
   /// 保留滚动位置、筛选条件与考勤 WebView，并暂停离屏动画 Ticker。
+  /// 考勤 WebView 在离屏超过 5 分钟、退后台超过 3 分钟或收到内存压力时自动卸载释放内存。
   final List<bool> _tabActivated = [true, false, false, false, false];
+  Timer? _attendanceReleaseTimer;
+  static const Duration _attendanceOffTabReleaseDelay = Duration(minutes: 5);
+  static const Duration _attendanceBackgroundReleaseDelay =
+      Duration(minutes: 3);
 
   late final ValueNotifier<bool> _isGridSchedule;
   final ValueNotifier<int> _selectedWeek = ValueNotifier(1);
@@ -64,6 +79,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// 通知冷启动：等自动登录完成后再打开通知中心，避免被登录页覆盖。
   bool _pendingNoticeOpen = false;
+  String? _prewarmedWallpaperKey;
 
   late final List<Widget> _pages;
 
@@ -121,6 +137,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _scheduleDeferredPostFrameWork() {
     Future<void>.delayed(const Duration(milliseconds: 350), () {
       if (!mounted) return;
+      unawaited(
+        PrivacyDisclaimerDialog.showIfNeeded(
+          context,
+          prefs: widget.initialPrefs,
+        ),
+      );
       final data = context.read<DataProvider>();
       data.loadGradesFromCache();
       data.loadProgressFromCache();
@@ -141,37 +163,65 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await prefs.setBool('is_grid_schedule', _isGridSchedule.value);
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final wp = context.read<WallpaperProvider>();
+    final path = wp.wallpaperPath;
+    if (path == null || path.isEmpty) return;
+    final cacheWidth = (MediaQuery.sizeOf(context).width *
+            MediaQuery.devicePixelRatioOf(context))
+        .round();
+    final key = '$path@$cacheWidth';
+    if (_prewarmedWallpaperKey == key) return;
+    _prewarmedWallpaperKey = key;
+    // 复用 ScheduleWallpaperLayer 的精确 ResizeImage key 提前解码壁纸纹理，消除首帧绘制抖动。
+    precacheImage(
+      ResizeImage(FileImage(File(path)), width: cacheWidth),
+      context,
+    ).catchError((_) {});
+  }
+
   /// 纯磁盘缓存兜底与后续登录初始化（若 main() 已同步水合课表，此处跳过重复解码）。
   void _loadCacheAndBoot() {
+    final cachedPrefs = widget.initialPrefs;
+    if (cachedPrefs != null) {
+      _bootWithPrefs(cachedPrefs);
+      return;
+    }
     SharedPreferences.getInstance().then((prefs) {
       if (!mounted) return;
-      final username = prefs.getString('username') ?? '';
-      if (username.isNotEmpty) {
-        final data = context.read<DataProvider>();
-        data.setUsernameDirectly(username);
-        if (!data.scheduleLoaded) {
-          data.loadScheduleFromCache();
-        }
-      }
-      _initApp();
+      _bootWithPrefs(prefs);
     });
   }
 
-  Future<void> _initApp() async {
+  void _bootWithPrefs(SharedPreferences prefs) {
+    final username = prefs.getString('username') ?? '';
+    if (username.isNotEmpty) {
+      final data = context.read<DataProvider>();
+      data.setUsernameDirectly(username);
+      if (!data.scheduleLoaded) {
+        data.loadScheduleFromCache();
+      }
+    }
+    unawaited(_initApp(prefs));
+  }
+
+  Future<void> _initApp(SharedPreferences prefs) async {
     if (!mounted) return;
     final auth = context.read<AuthProvider>();
     final data = context.read<DataProvider>();
 
-    // Fast: just load saved prefs (no ApiClient init yet)
+    // 若 main() 已同步预读 prefs，此处直接短路返回，省去冗余磁盘读取与 rebuild。
     await auth.loadSavedPreferences();
     if (!mounted) return;
 
     _onDataChanged();
-    _checkWidgetLaunch();
-    _initNotificationNavigation();
+    // 并行启动非阻塞外部入口检测，避免串行等待拖慢自动登录与校区提示。
+    unawaited(_checkWidgetLaunch());
+    unawaited(_initNotificationNavigation());
 
     // Try auto-login only when this session is not already authenticated.
-    final prefs = await SharedPreferences.getInstance();
     final hasSavedUser = prefs.getBool('auto_login') ?? false;
     final savedUsername = prefs.getString('username') ?? '';
 
@@ -299,6 +349,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _attendanceReleaseTimer?.cancel();
     _sub?.cancel();
     _isGridSchedule.removeListener(_onGridScheduleChanged);
     _isGridSchedule.dispose();
@@ -316,10 +367,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (_currentIndex == HomeNavigationCoordinator.attendanceTab) {
+        _attendanceReleaseTimer?.cancel();
+      }
       unawaited(_checkNoticesInBackground());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      SmartSdpeiBiometricGuard.maybeOf(context)?.lockAllOnBackground();
       _trimMemoryCaches(aggressive: false);
+      _scheduleAttendanceWebViewRelease(_attendanceBackgroundReleaseDelay);
     }
   }
 
@@ -327,6 +383,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didHaveMemoryPressure() {
     PaintingBinding.instance.imageCache.clear();
     _trimMemoryCaches(aggressive: true);
+    _releaseAttendanceWebViewIfInactive();
+  }
+
+  void _syncAttendanceReleaseSchedule(int nextIndex) {
+    if (nextIndex == HomeNavigationCoordinator.attendanceTab) {
+      _attendanceReleaseTimer?.cancel();
+      _attendanceReleaseTimer = null;
+    } else if (_tabActivated[HomeNavigationCoordinator.attendanceTab]) {
+      _scheduleAttendanceWebViewRelease(_attendanceOffTabReleaseDelay);
+    }
+  }
+
+  void _scheduleAttendanceWebViewRelease(Duration delay) {
+    if (!_tabActivated[HomeNavigationCoordinator.attendanceTab]) return;
+    _attendanceReleaseTimer?.cancel();
+    _attendanceReleaseTimer = Timer(delay, () {
+      _attendanceReleaseTimer = null;
+      _releaseAttendanceWebViewIfInactive();
+    });
+  }
+
+  void _releaseAttendanceWebViewIfInactive() {
+    if (!mounted) return;
+    const attendanceIdx = HomeNavigationCoordinator.attendanceTab;
+    if (_currentIndex == attendanceIdx || !_tabActivated[attendanceIdx]) {
+      return;
+    }
+    setState(() {
+      _tabActivated[attendanceIdx] = false;
+    });
   }
 
   void _trimMemoryCaches({required bool aggressive}) {
@@ -341,6 +427,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } on ProviderNotFoundException {
       // Partial widget trees in tests may omit optional providers.
     }
+    try {
+      context.read<LibraryProvider>().trimMemory(aggressive: aggressive);
+    } on ProviderNotFoundException {
+      // Partial widget trees in tests may omit optional providers.
+    }
   }
 
   Future<void> _checkNoticesInBackground() async {
@@ -352,7 +443,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _openNoticeCenter() {
+  Future<void> _openNoticeCenter() async {
+    if (!mounted) return;
+    final guard = SmartSdpeiBiometricGuard.maybeOf(context);
+    if (guard != null &&
+        !await guard.verifyAccess(resourceName: '通知公告与校历')) {
+      return;
+    }
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
     NoticeListScreen.open(context);
@@ -363,19 +460,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!context.read<AuthProvider>().isLoggedIn) return;
     _pendingNoticeOpen = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _openNoticeCenter();
+      if (mounted) unawaited(_openNoticeCenter());
     });
   }
 
-  Widget _buildNoticeAction(BuildContext context) {
+  Widget _buildNoticeAction(
+    BuildContext context, {
+    Color? foregroundOverride,
+    Color? outlineColor,
+  }) {
     final unread = context.select<NoticeProvider, int>((p) => p.unreadCount);
-    final style = context.watch<NoticeEntryStyleProvider>();
-    return NoticeEntryButton(
-      unread: unread,
-      mode: style.mode,
-      fill: style.fill,
-      onTap: _openNoticeCenter,
-      compact: true,
+    return Consumer<NoticeEntryStyleProvider>(
+      builder: (context, style, _) {
+        return NoticeEntryButton(
+          unread: unread,
+          mode: style.mode,
+          fill: style.fill,
+          onTap: _openNoticeCenter,
+          compact: true,
+          foregroundOverride: foregroundOverride,
+          outlineColor: outlineColor,
+        );
+      },
     );
   }
 
@@ -420,6 +526,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
 
+    if (token == NotificationService.libraryBorrowPayload) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      LibraryScreen.open(context, initialTab: 2);
+      return;
+    }
+
     final nextIndex = HomeNavigationCoordinator.tabIndexFromToken(token);
     if (nextIndex == null) return;
 
@@ -434,6 +546,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _openedFromExternalEntry = true;
       _defaultTabApplied = true;
     });
+    _syncAttendanceReleaseSchedule(nextIndex);
   }
 
   void _applyDefaultTabIfNeeded() {
@@ -583,39 +696,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   List<Widget> _buildAttendanceActions(BuildContext context) {
-    final actions = context.watch<AttendanceWebActions>();
-    if (!actions.isReady) {
-      return const [];
-    }
-
-    final username = context.select<AttendanceProvider, String>(
-      (provider) => provider.savedUsername,
-    );
-
     return [
-      IconButton(
-        icon: const Icon(Icons.refresh, size: 20),
-        tooltip: '重新加载考勤页面',
-        visualDensity: VisualDensity.compact,
-        onPressed: actions.reload,
-      ),
-      IconButton(
-        icon: const Icon(Icons.lock_reset, size: 20),
-        tooltip: '重新登录智慧考勤',
-        visualDensity: VisualDensity.compact,
-        onPressed: actions.relogin,
-      ),
-      IconButton(
-        icon: const Icon(Icons.manage_accounts_outlined, size: 20),
-        tooltip: username.isEmpty ? '配置智慧考勤账号' : '智慧考勤账号: $username',
-        visualDensity: VisualDensity.compact,
-        onPressed: actions.editAccount,
-      ),
-      IconButton(
-        icon: const Icon(Icons.open_in_browser, size: 20),
-        tooltip: '用浏览器打开',
-        visualDensity: VisualDensity.compact,
-        onPressed: actions.openInBrowser,
+      Consumer<AttendanceWebActions>(
+        builder: (context, actions, _) {
+          if (!actions.isReady) {
+            return const SizedBox.shrink();
+          }
+          final username = context.select<AttendanceProvider, String>(
+            (provider) => provider.savedUsername,
+          );
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.refresh, size: 20),
+                tooltip: '重新加载考勤页面',
+                visualDensity: VisualDensity.compact,
+                onPressed: actions.reload,
+              ),
+              IconButton(
+                icon: const Icon(Icons.lock_reset, size: 20),
+                tooltip: '重新登录智慧考勤',
+                visualDensity: VisualDensity.compact,
+                onPressed: actions.relogin,
+              ),
+              IconButton(
+                icon: const Icon(Icons.manage_accounts_outlined, size: 20),
+                tooltip:
+                    username.isEmpty ? '配置智慧考勤账号' : '智慧考勤账号: $username',
+                visualDensity: VisualDensity.compact,
+                onPressed: actions.editAccount,
+              ),
+              IconButton(
+                icon: const Icon(Icons.open_in_browser, size: 20),
+                tooltip: '用浏览器打开',
+                visualDensity: VisualDensity.compact,
+                onPressed: actions.openInBrowser,
+              ),
+            ],
+          );
+        },
       ),
     ];
   }
@@ -701,15 +821,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildWeekSubtitle(
     BuildContext context,
     bool isLocalMode,
-    String text,
-  ) {
-    const style = TextStyle(
-      color: Colors.grey,
+    String text, {
+    required Color color,
+    Color? outlineColor,
+    Color? iconColor,
+  }) {
+    final style = TextStyle(
+      color: color,
       fontSize: 12,
       fontWeight: FontWeight.normal,
     );
     if (!isLocalMode) {
-      return Text(text, style: style);
+      return OutlinedAdaptiveText(
+        text,
+        style: style,
+        outlineColor: outlineColor,
+        strokeWidth: 1.8,
+      );
     }
     return InkWell(
       borderRadius: BorderRadius.circular(4),
@@ -731,19 +859,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(text, style: style),
+          OutlinedAdaptiveText(
+            text,
+            style: style,
+            outlineColor: outlineColor,
+            strokeWidth: 1.8,
+          ),
           const SizedBox(width: 3),
           Icon(
             Icons.edit_calendar,
             size: 12,
-            color: Theme.of(context).colorScheme.primary,
+            color: iconColor ?? Theme.of(context).colorScheme.primary,
+            shadows: outlineColor != null
+                ? [Shadow(color: outlineColor, blurRadius: 2.5)]
+                : null,
           ),
         ],
       ),
     );
   }
 
-  Widget _buildAppBarSubtitle() {
+  Widget _buildAppBarSubtitle({
+    Color color = Colors.grey,
+    Color? outlineColor,
+    Color? iconColor,
+  }) {
     return Selector<
         DataProvider,
         ({
@@ -765,24 +905,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         isLocalMode: d.isScheduleLocalMode,
       ),
       builder: (context, s, _) {
+        final plainStyle = TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.normal,
+        );
         if (s.termUnavailable) {
-          return Text(
+          return OutlinedAdaptiveText(
             s.termSubtitle ?? '假期或未发课表',
-            style: const TextStyle(
-              color: Colors.grey,
-              fontSize: 12,
-              fontWeight: FontWeight.normal,
-            ),
+            style: plainStyle,
+            outlineColor: outlineColor,
+            strokeWidth: 1.8,
           );
         }
         if (s.keptStale) {
-          return Text(
+          return OutlinedAdaptiveText(
             s.keptStaleSubtitle ?? '已保留本地课表',
-            style: const TextStyle(
-              color: Colors.grey,
-              fontSize: 12,
-              fontWeight: FontWeight.normal,
-            ),
+            style: plainStyle,
+            outlineColor: outlineColor,
+            strokeWidth: 1.8,
           );
         }
         if (s.daysUntilStart > 0) {
@@ -790,6 +931,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             context,
             s.isLocalMode,
             '距新学期还有${s.daysUntilStart}天',
+            color: color,
+            outlineColor: outlineColor,
+            iconColor: iconColor,
           );
         }
         if (s.currentWeek > 0) {
@@ -797,10 +941,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             context,
             s.isLocalMode,
             '第${s.currentWeek}周',
+            color: color,
+            outlineColor: outlineColor,
+            iconColor: iconColor,
           );
         }
         if (s.isLocalMode) {
-          return _buildWeekSubtitle(context, true, '自定义课表');
+          return _buildWeekSubtitle(
+            context,
+            true,
+            '自定义课表',
+            color: color,
+            outlineColor: outlineColor,
+            iconColor: iconColor,
+          );
         }
         return const SizedBox.shrink();
       },
@@ -815,11 +969,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final showLoginErrorPill = !_isAutoLoggingIn &&
         _loginError != null &&
         !context.select<AuthProvider, bool>((a) => a.isLoggedIn);
-    final barStyle = context.select<WallpaperProvider,
-        ({double appBarOpacity, double navBarOpacity})>(
+    final barStyle = context.select<
+        WallpaperProvider,
+        ({
+          bool hasWallpaper,
+          double opacity,
+          double appBarOpacity,
+          double navBarOpacity,
+          double topLuminance,
+          double bodyLuminance,
+          double bottomLuminance,
+        })>(
       (w) => (
+        hasWallpaper: w.wallpaperPath != null,
+        opacity: w.opacity,
         appBarOpacity: w.appBarOpacity,
         navBarOpacity: w.navBarOpacity,
+        topLuminance: w.topLuminance,
+        bodyLuminance: w.bodyLuminance,
+        bottomLuminance: w.bottomLuminance,
       ),
     );
     final isScheduleTab = _currentIndex == 0;
@@ -828,11 +996,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         useLiquidGlass || (isScheduleTab && barStyle.appBarOpacity < 1.0);
     final extendNavBar =
         useLiquidGlass || (isScheduleTab && barStyle.navBarOpacity < 1.0);
-    final showFullBleedWallpaper =
-        isScheduleTab && (barStyle.appBarOpacity < 1.0 || barStyle.navBarOpacity < 1.0);
+    final showFullBleedWallpaper = isScheduleTab &&
+        (barStyle.appBarOpacity < 1.0 || barStyle.navBarOpacity < 1.0);
     final theme = Theme.of(context);
     final baseBarColor =
         theme.appBarTheme.backgroundColor ?? theme.colorScheme.surface;
+    final adaptive = isScheduleTab
+        ? WallpaperAdaptivePalette.resolve(
+            hasWallpaper: barStyle.hasWallpaper,
+            wallpaperTopLuma: barStyle.topLuminance,
+            wallpaperBodyLuma: barStyle.bodyLuminance,
+            wallpaperBottomLuma: barStyle.bottomLuminance,
+            wallpaperFadeOpacity: barStyle.opacity,
+            appBarOpacity: barStyle.appBarOpacity,
+            navBarOpacity: barStyle.navBarOpacity,
+            scaffoldBgColor: theme.scaffoldBackgroundColor,
+            barBgColor: baseBarColor,
+            primaryColor: theme.colorScheme.primary,
+            isDarkTheme: theme.brightness == Brightness.dark,
+          )
+        : null;
+    final appBarIconShadows = (adaptive != null && adaptive.useAppBarOutline)
+        ? <Shadow>[
+            Shadow(color: adaptive.appBarOutlineColor!, blurRadius: 3),
+          ]
+        : null;
 
     return PopScope(
       canPop: !editingThisTab,
@@ -859,6 +1047,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   : (isScheduleTab
                       ? baseBarColor.withValues(alpha: barStyle.appBarOpacity)
                       : theme.appBarTheme.backgroundColor),
+              foregroundColor: adaptive?.appBarIconColor,
+              iconTheme: adaptive != null
+                  ? IconThemeData(
+                      color: adaptive.appBarIconColor,
+                      shadows: appBarIconShadows,
+                    )
+                  : null,
+              actionsIconTheme: adaptive != null
+                  ? IconThemeData(
+                      color: adaptive.appBarIconColor,
+                      shadows: appBarIconShadows,
+                    )
+                  : null,
+              systemOverlayStyle: adaptive != null && adaptive.useAppBarOutline
+                  ? (adaptive.isAppBarDark
+                      ? SystemUiOverlayStyle.light
+                      : SystemUiOverlayStyle.dark)
+                  : null,
               flexibleSpace: useLiquidGlass
                   ? LiquidGlassAppBarBackground(
                       opacity: isScheduleTab ? barStyle.appBarOpacity : 1.0,
@@ -875,16 +1081,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 duration: AppMotion.fast,
                 switchInCurve: AppMotion.easeOut,
                 switchOutCurve: Curves.easeIn,
-                child: Text(
+                child: OutlinedAdaptiveText(
                   editingThisTab ? '编辑课表' : '教务小助手',
                   key: ValueKey(editingThisTab),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 17),
+                  outlineColor: adaptive?.appBarOutlineColor,
+                  strokeWidth: 2.4,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17,
+                    color: adaptive?.appBarTitleColor,
+                  ),
                 ),
               ),
-              _buildAppBarSubtitle(),
+              _buildAppBarSubtitle(
+                color: adaptive?.appBarSubtitleColor ?? Colors.grey,
+                outlineColor: adaptive?.appBarOutlineColor,
+                iconColor: adaptive?.appBarIconColor,
+              ),
             ],
           ),
           elevation: 0,
@@ -896,14 +1111,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   if (!isGrid) return const SizedBox.shrink();
                   return _ScheduleWeekStepper(
                     selectedWeekNotifier: _selectedWeek,
+                    foregroundColor: adaptive?.appBarIconColor,
+                    outlineColor: adaptive?.appBarOutlineColor,
                   );
                 },
               ),
               TextButton(
                 onPressed: () => _scheduleEditing.value = false,
-                child: const Text(
+                child: OutlinedAdaptiveText(
                   '完成',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                  outlineColor: adaptive?.appBarOutlineColor,
+                  strokeWidth: 2.0,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: adaptive?.appBarTitleColor,
+                  ),
                 ),
               ),
             ] else ...[
@@ -933,6 +1155,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             children: [
                               _ScheduleWeekStepper(
                                 selectedWeekNotifier: _selectedWeek,
+                                foregroundColor: adaptive?.appBarIconColor,
+                                outlineColor: adaptive?.appBarOutlineColor,
                               ),
                               IconButton(
                                 icon: const AppIconMorph(
@@ -964,7 +1188,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               if (_currentIndex == HomeNavigationCoordinator.attendanceTab)
                 ..._buildAttendanceActions(context),
               if (_currentIndex != HomeNavigationCoordinator.attendanceTab)
-                _buildNoticeAction(context),
+                _buildNoticeAction(
+                  context,
+                  foregroundOverride: adaptive?.useAppBarOutline == true
+                      ? adaptive?.appBarIconColor
+                      : null,
+                  outlineColor: adaptive?.appBarOutlineColor,
+                ),
               IconButton(
                 icon: _buildAboutIcon(),
                 tooltip: '设置',
@@ -1000,6 +1230,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   if (_tabActivated[i])
                     AppTabPresence(
                       active: _currentIndex == i,
+                      animate: i != 0,
                       child: wrapTab(i, _pages[i]),
                     ),
                 if (_isAutoLoggingIn)
@@ -1097,6 +1328,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ? LiquidGlassFloatingNavBar(
                 selectedIndex: _currentIndex,
                 opacity: isScheduleTab ? barStyle.navBarOpacity : 1.0,
+                overrideIsDark: (isScheduleTab && adaptive?.adaptNavBar == true)
+                    ? adaptive!.isNavBarDark
+                    : null,
+                overrideTintColor:
+                    (isScheduleTab && adaptive?.adaptNavBar == true)
+                        ? adaptive!.navSelectedColor
+                        : null,
                 onDestinationSelected: (index) {
                   if (index != 0 && _scheduleEditing.value) {
                     _scheduleEditing.value = false;
@@ -1105,6 +1343,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     _currentIndex = index;
                     _tabActivated[index] = true;
                   });
+                  _syncAttendanceReleaseSchedule(index);
                 },
                 items: const [
                   LiquidGlassNavItem(
@@ -1144,49 +1383,93 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ],
               )
-            : NavigationBar(
-                backgroundColor: isScheduleTab
-                    ? baseBarColor.withValues(alpha: barStyle.navBarOpacity)
-                    : null,
-                surfaceTintColor: Colors.transparent,
-                selectedIndex: _currentIndex,
-                onDestinationSelected: (index) {
-                  if (index != 0 && _scheduleEditing.value) {
-                    _scheduleEditing.value = false;
-                  }
-                  setState(() {
-                    _currentIndex = index;
-                    _tabActivated[index] = true;
-                  });
-                },
-                elevation: 0,
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.calendar_today_outlined),
-                    selectedIcon: Icon(Icons.calendar_today),
-                    label: '课表',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.how_to_reg_outlined),
-                    selectedIcon: Icon(Icons.how_to_reg),
-                    label: '考勤',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.assignment_outlined),
-                    selectedIcon: Icon(Icons.assignment),
-                    label: '考试',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.bar_chart_outlined),
-                    selectedIcon: Icon(Icons.bar_chart),
-                    label: '成绩',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.school_outlined),
-                    selectedIcon: Icon(Icons.school),
-                    label: '进度',
-                  ),
-                ],
+            : NavigationBarTheme(
+                data: (adaptive != null && adaptive.adaptNavBar)
+                    ? theme.navigationBarTheme.copyWith(
+                        indicatorColor: adaptive.navIndicatorColor,
+                        iconTheme: WidgetStateProperty.resolveWith((states) {
+                          final shadows = adaptive.navOutlineColor != null
+                              ? <Shadow>[
+                                  Shadow(
+                                    color: adaptive.navOutlineColor!,
+                                    blurRadius: 3,
+                                  ),
+                                ]
+                              : null;
+                          final color = states.contains(WidgetState.selected)
+                              ? adaptive.navSelectedColor
+                              : adaptive.navUnselectedColor;
+                          return IconThemeData(color: color, shadows: shadows);
+                        }),
+                        labelTextStyle:
+                            WidgetStateProperty.resolveWith((states) {
+                          final selected =
+                              states.contains(WidgetState.selected);
+                          final shadows = adaptive.navOutlineColor != null
+                              ? <Shadow>[
+                                  Shadow(
+                                    color: adaptive.navOutlineColor!,
+                                    blurRadius: 3,
+                                  ),
+                                ]
+                              : null;
+                          return TextStyle(
+                            color: selected
+                                ? adaptive.navSelectedColor
+                                : adaptive.navUnselectedColor,
+                            fontWeight:
+                                selected ? FontWeight.bold : FontWeight.w500,
+                            fontSize: 12,
+                            shadows: shadows,
+                          );
+                        }),
+                      )
+                    : theme.navigationBarTheme,
+                child: NavigationBar(
+                  backgroundColor: isScheduleTab
+                      ? baseBarColor.withValues(alpha: barStyle.navBarOpacity)
+                      : null,
+                  surfaceTintColor: Colors.transparent,
+                  selectedIndex: _currentIndex,
+                  onDestinationSelected: (index) {
+                    if (index != 0 && _scheduleEditing.value) {
+                      _scheduleEditing.value = false;
+                    }
+                    setState(() {
+                      _currentIndex = index;
+                      _tabActivated[index] = true;
+                    });
+                    _syncAttendanceReleaseSchedule(index);
+                  },
+                  elevation: 0,
+                  destinations: const [
+                    NavigationDestination(
+                      icon: Icon(Icons.calendar_today_outlined),
+                      selectedIcon: Icon(Icons.calendar_today),
+                      label: '课表',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.how_to_reg_outlined),
+                      selectedIcon: Icon(Icons.how_to_reg),
+                      label: '考勤',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.assignment_outlined),
+                      selectedIcon: Icon(Icons.assignment),
+                      label: '考试',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.bar_chart_outlined),
+                      selectedIcon: Icon(Icons.bar_chart),
+                      label: '成绩',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.school_outlined),
+                      selectedIcon: Icon(Icons.school),
+                      label: '进度',
+                    ),
+                  ],
+                ),
               ),
       ),
         ],
@@ -1196,9 +1479,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 }
 
 class _ScheduleWeekStepper extends StatefulWidget {
-  const _ScheduleWeekStepper({required this.selectedWeekNotifier});
+  const _ScheduleWeekStepper({
+    required this.selectedWeekNotifier,
+    this.foregroundColor,
+    this.outlineColor,
+  });
 
   final ValueNotifier<int> selectedWeekNotifier;
+  final Color? foregroundColor;
+  final Color? outlineColor;
 
   @override
   State<_ScheduleWeekStepper> createState() => _ScheduleWeekStepperState();
@@ -1243,12 +1532,15 @@ class _ScheduleWeekStepperState extends State<_ScheduleWeekStepper> {
   @override
   Widget build(BuildContext context) {
     final week = _lastWeek;
-    final primary = Theme.of(context).colorScheme.primary;
+    final primary = widget.foregroundColor ?? Theme.of(context).colorScheme.primary;
+    final iconShadows = widget.outlineColor != null
+        ? <Shadow>[Shadow(color: widget.outlineColor!, blurRadius: 3)]
+        : null;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
-          icon: const Icon(Icons.chevron_left, size: 18),
+          icon: Icon(Icons.chevron_left, size: 18, color: primary, shadows: iconShadows),
           padding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,
           constraints: const BoxConstraints(minWidth: 26, minHeight: 32),
@@ -1259,8 +1551,10 @@ class _ScheduleWeekStepperState extends State<_ScheduleWeekStepper> {
         AppRollingSwitch(
           valueKey: ValueKey<int>(week),
           forward: _forward,
-          child: Text(
+          child: OutlinedAdaptiveText(
             '第$week周',
+            outlineColor: widget.outlineColor,
+            strokeWidth: 2.0,
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.bold,
@@ -1269,7 +1563,7 @@ class _ScheduleWeekStepperState extends State<_ScheduleWeekStepper> {
           ),
         ),
         IconButton(
-          icon: const Icon(Icons.chevron_right, size: 18),
+          icon: Icon(Icons.chevron_right, size: 18, color: primary, shadows: iconShadows),
           padding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,
           constraints: const BoxConstraints(minWidth: 26, minHeight: 32),

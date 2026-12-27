@@ -49,6 +49,8 @@
 	<string>用于智慧考勤签到与签退时获取当前位置，验证是否在规定区域内。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用于智慧考勤网页版的到场签到人脸活体校验。</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>用于在访问智慧山体资源（考勤、公告、校历、数字学生证）前进行面容 ID / 触控 ID 身份验证。</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

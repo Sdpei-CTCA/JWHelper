@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:JWHelper/core/security/app_security.dart';
 import 'package:JWHelper/features/auth/data/auth_service.dart';
 import 'package:JWHelper/infrastructure/network/client.dart';
 import 'package:JWHelper/features/navigation/data/menu_registry.dart';
@@ -11,6 +11,7 @@ class AuthProvider with ChangeNotifier {
   AuthProvider({SharedPreferences? initialPrefs}) {
     if (initialPrefs != null) {
       _applySavedPrefs(initialPrefs);
+      _prefsLoaded = true;
     }
   }
 
@@ -27,9 +28,7 @@ class AuthProvider with ChangeNotifier {
 
   final AuthService _authService = AuthService();
   static const String _securePasswordKey = 'auth_saved_password';
-  // flutter_secure_storage v10 起 Jetpack EncryptedSharedPreferences 已废弃,
-  // 旧数据会在首次访问时自动迁移到新的自定义加密方案,无需任何参数。
-  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+  bool _prefsLoaded = false;
   bool _isLoggedIn = false;
   bool _isLoading = false;
   Uint8List? _captchaImage;
@@ -55,6 +54,7 @@ class AuthProvider with ChangeNotifier {
   /// Load saved user info without initializing API client (fast).
   /// Used for immediate cache loading on startup.
   Future<void> loadSavedPreferences() async {
+    if (_prefsLoaded) return;
     await _loadPreferences();
     if (_savedUsername.isNotEmpty) {
       _currentUsername = _savedUsername;
@@ -96,6 +96,7 @@ class AuthProvider with ChangeNotifier {
     if (_rememberPassword) {
       _savedUsername = prefs.getString('username') ?? "";
     }
+    _prefsLoaded = true;
     notifyListeners();
   }
 
@@ -104,6 +105,7 @@ class AuthProvider with ChangeNotifier {
     if (!value) {
       _autoLogin = false;
     }
+    _prefsLoaded = true;
     notifyListeners();
   }
 
@@ -112,6 +114,7 @@ class AuthProvider with ChangeNotifier {
     if (value) {
       _rememberPassword = true;
     }
+    _prefsLoaded = true;
     notifyListeners();
   }
 
@@ -121,6 +124,7 @@ class AuthProvider with ChangeNotifier {
 
   Future<void> loadCaptcha() async {
     _captchaImage = await _authService.getCaptchaImage();
+    _prefsLoaded = true;
     notifyListeners();
   }
 
@@ -180,12 +184,12 @@ class AuthProvider with ChangeNotifier {
           prefs.setBool('auto_login', _autoLogin),
           if (_rememberPassword) ...[
             prefs.setString('username', username),
-            _secureStorage.write(key: _securePasswordKey, value: password),
+            AppSecurity.secureStorage.write(key: _securePasswordKey, value: password),
             prefs.remove('password'),
           ] else ...[
             prefs.remove('username'),
             prefs.remove('password'),
-            _secureStorage.delete(key: _securePasswordKey),
+            AppSecurity.secureStorage.delete(key: _securePasswordKey),
           ],
         ]);
         _savedUsername = _rememberPassword ? username : "";
@@ -241,8 +245,9 @@ class AuthProvider with ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('auto_login', false);
     await prefs.remove('password');
-    await _secureStorage.delete(key: _securePasswordKey);
+    await AppSecurity.secureStorage.delete(key: _securePasswordKey);
 
+    _prefsLoaded = true;
     notifyListeners();
   }
 
@@ -254,6 +259,7 @@ class AuthProvider with ChangeNotifier {
     _isLoggedIn = false;
     _needCaptcha = false;
     _isOfflineMode = false;
+    _prefsLoaded = true;
     notifyListeners();
   }
 
@@ -283,14 +289,14 @@ class AuthProvider with ChangeNotifier {
   }
 
   Future<String> _loadSavedPassword(SharedPreferences prefs) async {
-    final secureValue = await _secureStorage.read(key: _securePasswordKey);
+    final secureValue = await AppSecurity.secureStorage.read(key: _securePasswordKey);
     if (secureValue != null && secureValue.isNotEmpty) {
       return secureValue;
     }
 
     final legacyPassword = prefs.getString('password') ?? "";
     if (legacyPassword.isNotEmpty) {
-      await _secureStorage.write(
+      await AppSecurity.secureStorage.write(
           key: _securePasswordKey, value: legacyPassword);
       await prefs.remove('password');
       return legacyPassword;

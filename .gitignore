@@ -95,5 +95,9 @@ app.*.map.json
 # Local test credentials
 env
 
+# Local campus endpoints & sensitive client identifiers (injected via CI Secrets)
+campus_config.json
+assets/config/campus_config.json
+
 test.md
 *.pu

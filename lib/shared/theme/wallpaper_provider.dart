@@ -9,6 +9,9 @@ import 'package:JWHelper/shared/theme/image_palette_extractor.dart';
 class WallpaperProvider with ChangeNotifier {
   static const String defaultThemeKey = 'classic_light';
   static const String _wallpaperFileNameKey = 'wallpaperFileName';
+  static const String _topLuminanceKey = 'wallpaperTopLuminance';
+  static const String _bodyLuminanceKey = 'wallpaperBodyLuminance';
+  static const String _bottomLuminanceKey = 'wallpaperBottomLuminance';
   static const double defaultScheduleFabSize = 48.0;
   static const double minScheduleFabSize = 36.0;
   static const double maxScheduleFabSize = 64.0;
@@ -33,6 +36,9 @@ class WallpaperProvider with ChangeNotifier {
   Color _primaryColor = const Color(0xFF409EFF);
   Color _secondaryColor = const Color(0xFF67C23A);
   Color _accentColor = const Color(0xFFE6A23C);
+  double? _topLuminance;
+  double? _bodyLuminance;
+  double? _bottomLuminance;
   bool _isLoaded = false;
 
   late Color _lightPrimary;
@@ -56,6 +62,12 @@ class WallpaperProvider with ChangeNotifier {
   Color get primaryColor => _primaryColor;
   Color get secondaryColor => _secondaryColor;
   Color get accentColor => _accentColor;
+  double get topLuminance => _topLuminance ?? _primaryColor.computeLuminance();
+  double get bodyLuminance => _bodyLuminance ?? _primaryColor.computeLuminance();
+  double get bottomLuminance =>
+      _bottomLuminance ?? _primaryColor.computeLuminance();
+  bool get hasRegionalLuminance =>
+      _topLuminance != null && _bodyLuminance != null && _bottomLuminance != null;
   bool get isLoaded => _isLoaded;
 
   WallpaperProvider({
@@ -201,13 +213,16 @@ class WallpaperProvider with ChangeNotifier {
         (prefs.getDouble('scheduleFabOpacity') ?? defaultScheduleFabOpacity)
             .clamp(minScheduleFabOpacity, maxScheduleFabOpacity);
 
-    // Load saved extracted wallpaper colors
+    // Load saved extracted wallpaper colors & regional luminances
     final extPrimary = prefs.getInt('wallpaperExtractedPrimary');
     final extSecondary = prefs.getInt('wallpaperExtractedSecondary');
     final extAccent = prefs.getInt('wallpaperExtractedAccent');
     if (extPrimary != null) _extractedPrimary = Color(extPrimary);
     if (extSecondary != null) _extractedSecondary = Color(extSecondary);
     if (extAccent != null) _extractedAccent = Color(extAccent);
+    _topLuminance = prefs.getDouble(_topLuminanceKey);
+    _bodyLuminance = prefs.getDouble(_bodyLuminanceKey);
+    _bottomLuminance = prefs.getDouble(_bottomLuminanceKey);
 
     // Check if a default theme was applied
     final themeKey = prefs.getString('defaultThemeKey');
@@ -368,6 +383,9 @@ class WallpaperProvider with ChangeNotifier {
             await prefs.setString(_wallpaperFileNameKey, actualName);
           }
         }
+        if (!hasRegionalLuminance) {
+          await _backfillRegionalLuminances(currentPath);
+        }
         return;
       }
 
@@ -388,7 +406,33 @@ class WallpaperProvider with ChangeNotifier {
           await prefs.setString(_wallpaperFileNameKey, newName);
         }
         notifyListeners();
+        if (!hasRegionalLuminance) {
+          await _backfillRegionalLuminances(healed);
+        }
       }
+    } catch (_) {}
+  }
+
+  /// 为旧版本已保存但尚未记录分区亮度的壁纸静默补算一次亮度（不改变用户当前主题色）。
+  Future<void> _backfillRegionalLuminances(String imagePath) async {
+    try {
+      final palette = await ImagePaletteExtractor.extractFromFile(imagePath);
+      if (palette.topLuminance == null ||
+          palette.bodyLuminance == null ||
+          palette.bottomLuminance == null) {
+        return;
+      }
+      if (_wallpaperPath != imagePath) return;
+      _topLuminance = palette.topLuminance;
+      _bodyLuminance = palette.bodyLuminance;
+      _bottomLuminance = palette.bottomLuminance;
+      final prefs = await SharedPreferences.getInstance();
+      await Future.wait([
+        prefs.setDouble(_topLuminanceKey, _topLuminance!),
+        prefs.setDouble(_bodyLuminanceKey, _bodyLuminance!),
+        prefs.setDouble(_bottomLuminanceKey, _bottomLuminance!),
+      ]);
+      notifyListeners();
     } catch (_) {}
   }
 
@@ -680,10 +724,13 @@ class WallpaperProvider with ChangeNotifier {
       _accentColor = _adjustColorForContrast(_accentColor);
       _rebuildDerivedPalette();
 
-      // Save extracted originals (for restore-from-theme later)
+      // Save extracted originals (for restore-from-theme later) & regional luminances
       _extractedPrimary = _primaryColor;
       _extractedSecondary = _secondaryColor;
       _extractedAccent = _accentColor;
+      _topLuminance = palette.topLuminance;
+      _bodyLuminance = palette.bodyLuminance;
+      _bottomLuminance = palette.bottomLuminance;
       _activeDefaultThemeKey = null;
 
       // Save colors
@@ -695,6 +742,12 @@ class WallpaperProvider with ChangeNotifier {
         prefs.setInt('wallpaperExtractedPrimary', _primaryColor.toARGB32()),
         prefs.setInt('wallpaperExtractedSecondary', _secondaryColor.toARGB32()),
         prefs.setInt('wallpaperExtractedAccent', _accentColor.toARGB32()),
+        if (_topLuminance != null)
+          prefs.setDouble(_topLuminanceKey, _topLuminance!),
+        if (_bodyLuminance != null)
+          prefs.setDouble(_bodyLuminanceKey, _bodyLuminance!),
+        if (_bottomLuminance != null)
+          prefs.setDouble(_bottomLuminanceKey, _bottomLuminance!),
         prefs.remove('defaultThemeKey'),
       ]);
 
@@ -775,6 +828,9 @@ class WallpaperProvider with ChangeNotifier {
     _extractedPrimary = null;
     _extractedSecondary = null;
     _extractedAccent = null;
+    _topLuminance = null;
+    _bodyLuminance = null;
+    _bottomLuminance = null;
 
     notifyListeners();
 
@@ -783,6 +839,9 @@ class WallpaperProvider with ChangeNotifier {
     await Future.wait([
       prefs.remove('wallpaperPath'),
       prefs.remove(_wallpaperFileNameKey),
+      prefs.remove(_topLuminanceKey),
+      prefs.remove(_bodyLuminanceKey),
+      prefs.remove(_bottomLuminanceKey),
       prefs.remove('wallpaperOpacity'),
       prefs.remove('listCardOpacity'),
       prefs.remove('gridCardOpacity'),

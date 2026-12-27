@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:JWHelper/core/constants/campus_config.dart';
+import 'package:JWHelper/core/security/app_security.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_account_form.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_web_actions.dart';
@@ -21,7 +23,7 @@ import 'package:JWHelper/features/attendance/presentation/attendance_web_actions
 /// （例如改用 `Padding` + `MediaQuery.viewInsets`）。
 class CampusWebViewScreen extends StatefulWidget {
   /// 智慧考勤网页版地址。
-  static const String attendanceWebUrl = 'https://qdxt.sdpei.edu.cn:7083/pages/sdpei/sso';
+  static String get attendanceWebUrl => CampusConfig.qdxtWebUrl;
 
   const CampusWebViewScreen({super.key});
 
@@ -60,7 +62,7 @@ class _CampusWebViewScreenState extends State<CampusWebViewScreen> {
               if (mounted) setState(() => _isLoading = true);
             },
             onPageFinished: (String url) async {
-              await _injectTokenToWebStorage();
+              await _injectTokenToWebStorage(url);
               if (mounted) setState(() => _isLoading = false);
             },
           ),
@@ -112,6 +114,8 @@ class _CampusWebViewScreenState extends State<CampusWebViewScreen> {
     }
 
     platformController
+      ..setAllowFileAccess(false)
+      ..setAllowContentAccess(false)
       ..setGeolocationEnabled(true)
       ..setOnPlatformPermissionRequest((request) async {
         if (request.types.contains(WebViewPermissionResourceType.camera)) {
@@ -248,13 +252,13 @@ class _CampusWebViewScreenState extends State<CampusWebViewScreen> {
       return uri;
     }
 
-    if (uri.host == 'jxzlbz.sdpei.edu.cn') {
+    if (uri.host.toLowerCase() == CampusConfig.jxzlbzHost) {
       return Uri.parse(
-        'https://jxzlbz.sdpei.edu.cn/h5/#/pages/login/caslogin?userToken=${Uri.encodeComponent(userToken)}',
+        '${CampusConfig.jxzlbzBaseUrl}/h5/#/pages/login/caslogin?userToken=${Uri.encodeComponent(userToken)}',
       );
     }
 
-    if (uri.host.contains('sdpei.edu.cn')) {
+    if (CampusConfig.isTrustedHost(uri.host)) {
       final query = Map<String, String>.from(uri.queryParameters);
       query.putIfAbsent('userToken', () => userToken);
 
@@ -275,14 +279,10 @@ class _CampusWebViewScreenState extends State<CampusWebViewScreen> {
     required String ctTicket,
     required String appCtTicket,
   }) async {
+    if (!AppSecurity.isTrustedSdpeiOrigin(uri)) return;
     final domains = <String>{uri.host};
-    if (uri.host.endsWith('sdpei.edu.cn')) {
-      domains.addAll(<String>[
-        'jxzlbz.sdpei.edu.cn',
-        'sso.sdpei.edu.cn',
-        'static.sdpei.edu.cn',
-        'pubfilestor.sdpei.edu.cn',
-      ]);
+    if (CampusConfig.isTrustedHost(uri.host)) {
+      domains.addAll(CampusConfig.ssoCookieDomains);
     }
 
     for (final domain in domains) {
@@ -304,8 +304,9 @@ class _CampusWebViewScreenState extends State<CampusWebViewScreen> {
     }
   }
 
-  Future<void> _injectTokenToWebStorage() async {
-    if (_activeToken.isEmpty) {
+  Future<void> _injectTokenToWebStorage(String url) async {
+    if (_activeToken.isEmpty ||
+        !AppSecurity.isTrustedSdpeiOrigin(Uri.tryParse(url))) {
       return;
     }
     final escaped = _activeToken

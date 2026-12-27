@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:JWHelper/core/security/app_security.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
 
 /// 通知平台的应用内网页兜底。
@@ -54,6 +56,13 @@ class _NoticeWebScreenState extends State<NoticeWebScreen> {
       ..setBackgroundColor(const Color(0x00000000))
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            final uri = Uri.tryParse(request.url);
+            if (!AppSecurity.isAllowedWebViewNavigation(uri)) {
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
           onPageStarted: (_) {
             if (mounted) setState(() => _isLoading = true);
           },
@@ -62,6 +71,13 @@ class _NoticeWebScreenState extends State<NoticeWebScreen> {
           },
         ),
       );
+
+    final platformController = _controller?.platform;
+    if (platformController is AndroidWebViewController) {
+      platformController
+        ..setAllowFileAccess(false)
+        ..setAllowContentAccess(false);
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
@@ -75,8 +91,9 @@ class _NoticeWebScreenState extends State<NoticeWebScreen> {
     await controller.loadRequest(widget.url);
   }
 
-  /// 把统一认证票据写进通知平台的域，尽量免登录。
+  /// 把统一认证票据写进受信任的 sdpei.edu.cn 域，尽量免登录。
   Future<void> _injectCookies() async {
+    if (!AppSecurity.isTrustedSdpeiOrigin(widget.url)) return;
     final attendance = context.read<AttendanceProvider>();
     if (!attendance.hasSavedCredentials) return;
 

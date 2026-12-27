@@ -1,14 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:JWHelper/core/constants/campus_config.dart';
+import 'package:JWHelper/core/security/smart_sdpei_biometric_guard.dart';
 import 'package:JWHelper/features/auth/presentation/auth_provider.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_web_actions.dart';
+import 'package:JWHelper/features/library/presentation/library_provider.dart';
 import 'package:JWHelper/features/notice/presentation/notice_entry_style.dart';
 import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
 import 'package:JWHelper/features/notice/presentation/school_calendar_provider.dart';
@@ -17,6 +20,7 @@ import 'package:JWHelper/shared/theme/theme_provider.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 import 'package:JWHelper/app/coordinators/session_expired_coordinator.dart';
 import 'package:JWHelper/app/navigation/app_navigator.dart';
+import 'package:JWHelper/app/presentation/app_biometric_lock_gate.dart';
 import 'package:JWHelper/app/presentation/home_screen.dart';
 import 'package:JWHelper/infrastructure/network/client.dart';
 import 'package:JWHelper/infrastructure/platform/widget_service.dart';
@@ -25,6 +29,10 @@ import 'package:JWHelper/app/cache/storage_cleanup_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kReleaseMode) {
+    // Release 包静默全部 debugPrint 输出，避免泄露请求地址、票据或用户学号。
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
   // 控制解码图片缓存上限，防止壁纸/公告/校历大图长时间堆积导致后台被杀或 OOM
   final imageCache = PaintingBinding.instance.imageCache;
   imageCache.maximumSize = 120;
@@ -36,6 +44,7 @@ Future<void> main() async {
   // 同步注入主题/壁纸（自动修复 iOS 更新后沙盒容器 UUID 变更）/课表缓存与视图模式，
   // 让 Flutter 第 1 帧直接呈现完整主页面。
   final results = await Future.wait<Object?>([
+    CampusConfig.init().then<Object?>((_) => null),
     SharedPreferences.getInstance().then<Object?>(
       (v) => v,
       onError: (Object e) {
@@ -54,8 +63,8 @@ Future<void> main() async {
     else
       Future<Object?>.value(null),
   ]);
-  final initialPrefs = results[0] as SharedPreferences?;
-  final appSupportDirPath = results[1] as String?;
+  final initialPrefs = results[1] as SharedPreferences?;
+  final appSupportDirPath = results[2] as String?;
 
   runApp(
     MyApp(
@@ -139,6 +148,9 @@ class MyApp extends StatelessWidget {
             appSupportDirPath: appSupportDirPath,
           ),
         ),
+        ChangeNotifierProvider(
+          create: (_) => SmartSdpeiBiometricGuard(initialPrefs: prefs),
+        ),
         ChangeNotifierProxyProvider<AuthProvider, DataProvider>(
           create: (_) => DataProvider(initialPrefs: prefs),
           update: (_, auth, data) =>
@@ -152,6 +164,10 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProxyProvider<AttendanceProvider, SchoolCalendarProvider>(
           create: (_) => SchoolCalendarProvider(),
           update: (_, attendance, calendar) => calendar!..attachAuth(attendance),
+        ),
+        ChangeNotifierProxyProvider<AttendanceProvider, LibraryProvider>(
+          create: (_) => LibraryProvider(),
+          update: (_, attendance, library) => library!..attachAuth(attendance),
         ),
         ChangeNotifierProvider(
           create: (_) => NoticeEntryStyleProvider(initialPrefs: prefs),
@@ -186,7 +202,10 @@ class MyApp extends StatelessWidget {
           darkAppBar: wp.darkAppBar,
           darkCard: wp.darkCard,
         ),
-        child: HomeScreen(initialIsGrid: initialIsGrid),
+        child: HomeScreen(
+          initialIsGrid: initialIsGrid,
+          initialPrefs: prefs,
+        ),
         builder: (context, s, home) {
           return MaterialApp(
             navigatorKey: rootNavigatorKey,
@@ -216,6 +235,9 @@ class MyApp extends StatelessWidget {
               dividerColor: Colors.white.withValues(alpha: 0.08),
             ),
             home: home,
+            builder: (context, child) => AppBiometricLockGate(
+              child: child ?? const SizedBox.shrink(),
+            ),
             debugShowCheckedModeBanner: false,
           );
         },

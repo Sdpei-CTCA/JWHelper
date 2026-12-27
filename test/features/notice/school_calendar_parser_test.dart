@@ -89,13 +89,13 @@ void main() {
 
       expect(items.length, 2);
       expect(items[0].imageSources, [
-        'https://pubfilestor.sdpei.edu.cn/MergePortal/img/a.png',
+        '${SchoolCalendarParser.origin}/MergePortal/img/a.png',
         'https://static.sdpei.edu.cn/b.png',
       ]);
       expect(items[1].title, '未命名校历');
       expect(
         items[1].primaryImageSource,
-        'https://pubfilestor.sdpei.edu.cn/MergePortal/html/cal.png',
+        '${SchoolCalendarParser.origin}/MergePortal/html/cal.png',
       );
     });
 

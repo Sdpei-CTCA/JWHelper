@@ -1,5 +1,5 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:JWHelper/core/security/app_security.dart';
 
 /// 智慧考勤的 SSO 令牌缓存。
 class AttendanceSsoTokens {
@@ -30,17 +30,13 @@ class AttendanceCredentialStore {
   static const String _appCtTicketKey = 'attendance_sso_appctticket';
   static const String _verifiedKey = 'attendance_sso_verified';
 
-  // flutter_secure_storage v10 起 Jetpack EncryptedSharedPreferences 已废弃,
-  // 旧数据会在首次访问时自动迁移到新的自定义加密方案,无需任何参数。
-  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
-
   static Future<String> readUsername() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(usernameKey) ?? '';
   }
 
   static Future<String> readPassword() async {
-    final value = await _secureStorage.read(key: _securePasswordKey);
+    final value = await AppSecurity.secureStorage.read(key: _securePasswordKey);
     return value ?? '';
   }
 
@@ -79,7 +75,7 @@ class AttendanceCredentialStore {
     await prefs.setString(usernameKey, username);
     // 换了凭据就要重新校验，先作废标记。
     await prefs.remove(_verifiedKey);
-    await _secureStorage.write(key: _securePasswordKey, value: password);
+    await AppSecurity.secureStorage.write(key: _securePasswordKey, value: password);
   }
 
   static Future<void> clearCredentials() async {
@@ -87,7 +83,7 @@ class AttendanceCredentialStore {
     await Future.wait([
       prefs.remove(usernameKey),
       prefs.remove(_verifiedKey),
-      _secureStorage.delete(key: _securePasswordKey),
+      AppSecurity.secureStorage.delete(key: _securePasswordKey),
       clearTokens(),
     ]);
   }
@@ -110,22 +106,22 @@ class AttendanceCredentialStore {
 
   static Future<void> saveTokens(AttendanceSsoTokens tokens) async {
     await Future.wait([
-      _secureStorage.write(key: _userTokenKey, value: tokens.userToken),
-      _secureStorage.write(key: _ctTicketKey, value: tokens.ctTicket),
-      _secureStorage.write(key: _appCtTicketKey, value: tokens.appCtTicket),
+      AppSecurity.secureStorage.write(key: _userTokenKey, value: tokens.userToken),
+      AppSecurity.secureStorage.write(key: _ctTicketKey, value: tokens.ctTicket),
+      AppSecurity.secureStorage.write(key: _appCtTicketKey, value: tokens.appCtTicket),
     ]);
   }
 
   static Future<void> clearTokens() async {
     await Future.wait([
-      _secureStorage.delete(key: _userTokenKey),
-      _secureStorage.delete(key: _ctTicketKey),
-      _secureStorage.delete(key: _appCtTicketKey),
+      AppSecurity.secureStorage.delete(key: _userTokenKey),
+      AppSecurity.secureStorage.delete(key: _ctTicketKey),
+      AppSecurity.secureStorage.delete(key: _appCtTicketKey),
     ]);
   }
 
   static Future<String> _readSecure(String key) async {
-    final value = await _secureStorage.read(key: key);
+    final value = await AppSecurity.secureStorage.read(key: key);
     return value ?? '';
   }
 
@@ -150,7 +146,7 @@ class AttendanceCredentialStore {
       // 已有加密值时不覆盖（加密存储才是权威来源）。
       final existing = await _readSecure(entry.key);
       if (existing.isEmpty) {
-        await _secureStorage.write(key: entry.key, value: entry.value);
+        await AppSecurity.secureStorage.write(key: entry.key, value: entry.value);
       }
       await prefs.remove(entry.key);
     }

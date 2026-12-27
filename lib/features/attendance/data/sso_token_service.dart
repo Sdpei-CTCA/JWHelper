@@ -4,6 +4,7 @@ import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter/foundation.dart';
+import 'package:JWHelper/core/constants/campus_config.dart';
 import 'package:JWHelper/features/attendance/data/rsa_pkcs1_encrypter.dart';
 
 /// 智慧山体统一认证（SSO）会话：考勤接口所需的三个凭据。
@@ -41,10 +42,9 @@ class SsoCaptchaChallenge {
 /// [fetchCaptcha] 取图、[verifyCaptcha] 校验，再重新登录。校验结果记在服务端
 /// 会话（Cookie）里，验证码本身不随登录请求提交，所以三步必须共用同一个实例。
 class SsoTokenService {
-  static const String _authorizeUrl =
-      'https://sso.sdpei.edu.cn/oauth2/authorize?response_type=redirect&state=1&client_id=e72d418ef4a0442c8750ecc5fef3da9b&redirect_uri=https://jxzlbz.sdpei.edu.cn/api/manage/cas/toUrl?type=mobile';
+  static String get _authorizeUrl => CampusConfig.ssoAuthorizeUrl;
 
-  static const String _ssoApiBase = 'https://sso.sdpei.edu.cn/ssoApi';
+  static String get _ssoApiBase => CampusConfig.ssoApiBase;
 
   /// 验证码尺寸，与官方网页端取值一致。
   static const int captchaWidth = 90;
@@ -425,16 +425,16 @@ class SsoTokenService {
 
   /// 统一认证客户端信息，与官方移动端 H5 保持一致。
   Map<String, String> _buildLoginParams() {
-    return const {
-      'appname': 'zhjd',
+    return {
+      'appname': CampusConfig.ssoAppName,
       'clientIp': '192.168.1.101',
       'clientType': '0',
       'clientVerNum': '2.0.7',
-      'device': '543f82e47c4c436e2d2e23cd40a75509',
+      'device': CampusConfig.ssoDeviceId,
       'deviceModel': 'iPhone18,3',
       'md5': '',
       'osType': 'ios',
-      'source': '158',
+      'source': CampusConfig.ssoSource,
     };
   }
 
@@ -477,13 +477,13 @@ class SsoTokenService {
 
   Future<(String, String)> _extractTickets() async {
     final jxzCookies = await _cookieJar.loadForRequest(
-      Uri.parse('https://jxzlbz.sdpei.edu.cn/'),
+      Uri.parse('${CampusConfig.jxzlbzBaseUrl}/'),
     );
     final ssoCookies = await _cookieJar.loadForRequest(
-      Uri.parse('https://sso.sdpei.edu.cn/'),
+      Uri.parse('${CampusConfig.ssoBaseUrl}/'),
     );
     final staticCookies = await _cookieJar.loadForRequest(
-      Uri.parse('https://static.sdpei.edu.cn/'),
+      Uri.parse('${CampusConfig.staticH5BaseUrl}/'),
     );
 
     final all = [...ssoCookies, ...staticCookies, ...jxzCookies];

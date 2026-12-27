@@ -1,0 +1,21 @@
+{
+  "TRUSTED_CAMPUS_DOMAIN": "campus.example.edu.cn",
+  "JW_BASE_URL": "https://jw.campus.example.edu.cn",
+  "SSO_BASE_URL": "https://sso.campus.example.edu.cn",
+  "JXZLBZ_BASE_URL": "https://jxzlbz.campus.example.edu.cn",
+  "QDXT_WEB_URL": "https://qdxt.campus.example.edu.cn/pages/sso",
+  "STATIC_H5_BASE_URL": "https://static.campus.example.edu.cn",
+  "CLOUDTOP_API_HOST": "cloudtopapi.campus.example.edu.cn",
+  "PUBINFO_BASE_URL": "https://pubinfo.campus.example.edu.cn",
+  "PUBFILESTOR_BASE_URL": "https://pubfilestor.campus.example.edu.cn",
+  "CPLUS_ENDPOINT_URL": "https://cplus.campus.example.edu.cn/index.php",
+  "OPAC_BASE_URL": "https://lib.campus.example.edu.cn:8088",
+  "TSG_PORTAL_URL": "https://tsg.campus.example.edu.cn",
+  "SSO_CLIENT_ID": "YOUR_SSO_CLIENT_ID",
+  "SSO_APPNAME": "YOUR_SSO_APPNAME",
+  "SSO_SOURCE": "YOUR_SSO_SOURCE",
+  "SSO_DEVICE_ID": "YOUR_SSO_DEVICE_ID",
+  "CPLUS_SOURCE": "YOUR_CPLUS_SOURCE",
+  "DATAESB_GLC": "YOUR_LIBRARY_GLC_CODE",
+  "BOOKCOVERS_CLIENT": ""
+}

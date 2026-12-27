@@ -297,16 +297,30 @@ class _AppPressableState extends State<AppPressable>
 }
 
 /// 底部 Tab 懒保活平滑切入动效：搭配 `Offstage + TickerMode` 保留页面状态，
-/// 每次切入当前 Tab 时播放一次轻盈的渐显上浮过渡。
+/// 每次切入当前 Tab 时播放一次轻盈的渐显上浮过渡；
+/// 可选开启 [beginScale]、[animateOnMount] 与 [animateOut]，实现双向交叉缩放过渡。
+/// 将 [animate] 设为 `false` 时仅保留 `Offstage + TickerMode` 保活，切换时无重入动画。
 class AppTabPresence extends StatefulWidget {
   const AppTabPresence({
     super.key,
     required this.active,
     required this.child,
+    this.duration = const Duration(milliseconds: 210),
+    this.slideOffset = const Offset(0, 0.016),
+    this.beginScale = 1.0,
+    this.animateOnMount = false,
+    this.animateOut = false,
+    this.animate = true,
   });
 
   final bool active;
   final Widget child;
+  final Duration duration;
+  final Offset slideOffset;
+  final double beginScale;
+  final bool animateOnMount;
+  final bool animateOut;
+  final bool animate;
 
   @override
   State<AppTabPresence> createState() => _AppTabPresenceState();
@@ -316,58 +330,158 @@ class _AppTabPresenceState extends State<AppTabPresence>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _fade;
-  late final Animation<Offset> _slide;
+  late Animation<Offset> _slide;
+  late Animation<double> _scale;
+  bool _hasMounted = false;
 
   @override
   void initState() {
     super.initState();
+    final initialValue = (!widget.animate || !widget.animateOnMount)
+        ? (widget.active ? 1.0 : 0.0)
+        : 0.0;
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 210),
-      value: widget.active ? 1.0 : 0.0,
+      duration: widget.duration,
+      value: initialValue,
     );
+    _controller.addStatusListener(_handleStatusChanged);
     final curved = CurvedAnimation(
       parent: _controller,
       curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
     );
     _fade = curved;
     _slide = Tween<Offset>(
-      begin: const Offset(0, 0.016),
+      begin: widget.slideOffset,
       end: Offset.zero,
     ).animate(curved);
+    _scale = Tween<double>(
+      begin: widget.beginScale,
+      end: 1.0,
+    ).animate(curved);
+  }
+
+  void _handleStatusChanged(AnimationStatus status) {
+    if (!widget.animateOut || !mounted) return;
+    if (status == AnimationStatus.dismissed ||
+        status == AnimationStatus.reverse ||
+        status == AnimationStatus.forward) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_hasMounted) return;
+    _hasMounted = true;
+    if (widget.animate && widget.active && widget.animateOnMount) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _controller.value = 1.0;
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.active && widget.animate) {
+            _controller.forward(from: 0.0);
+          }
+        });
+      }
+    }
   }
 
   @override
   void didUpdateWidget(covariant AppTabPresence oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.duration != widget.duration) {
+      _controller.duration = widget.duration;
+    }
+    if (oldWidget.slideOffset != widget.slideOffset) {
+      _slide = Tween<Offset>(
+        begin: widget.slideOffset,
+        end: Offset.zero,
+      ).animate(
+        CurvedAnimation(
+          parent: _controller,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        ),
+      );
+    }
+    if (oldWidget.beginScale != widget.beginScale) {
+      _scale = Tween<double>(
+        begin: widget.beginScale,
+        end: 1.0,
+      ).animate(
+        CurvedAnimation(
+          parent: _controller,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        ),
+      );
+    }
+    if (!widget.animate) {
+      _controller.value = widget.active ? 1.0 : 0.0;
+      return;
+    }
+    if (widget.animate && !oldWidget.animate) {
+      _controller.value = widget.active ? 1.0 : 0.0;
+    }
     if (widget.active && !oldWidget.active) {
       if (MediaQuery.disableAnimationsOf(context)) {
         _controller.value = 1.0;
       } else {
         _controller.forward(from: 0.0);
       }
+    } else if (!widget.active && oldWidget.active) {
+      if (widget.animateOut && !MediaQuery.disableAnimationsOf(context)) {
+        _controller.reverse();
+      } else {
+        _controller.value = 0.0;
+      }
     }
   }
 
   @override
   void dispose() {
+    _controller.removeStatusListener(_handleStatusChanged);
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return TickerMode(
-      enabled: widget.active,
-      child: Offstage(
-        offstage: !widget.active,
-        child: FadeTransition(
-          opacity: _fade,
-          child: SlideTransition(
-            position: _slide,
-            child: widget.child,
-          ),
+    if (!widget.animate) {
+      return TickerMode(
+        enabled: widget.active,
+        child: Offstage(
+          offstage: !widget.active,
+          child: widget.child,
         ),
+      );
+    }
+
+    final shouldOffstage = widget.animateOut
+        ? (!widget.active && _controller.isDismissed)
+        : !widget.active;
+
+    Widget content = widget.child;
+    if (widget.beginScale != 1.0) {
+      content = ScaleTransition(scale: _scale, child: content);
+    }
+    if (widget.slideOffset != Offset.zero) {
+      content = SlideTransition(position: _slide, child: content);
+    }
+    content = FadeTransition(opacity: _fade, child: content);
+
+    if (widget.animateOut) {
+      content = IgnorePointer(ignoring: !widget.active, child: content);
+    }
+
+    return TickerMode(
+      enabled: !shouldOffstage,
+      child: Offstage(
+        offstage: shouldOffstage,
+        child: content,
       ),
     );
   }

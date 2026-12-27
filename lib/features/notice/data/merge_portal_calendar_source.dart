@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:JWHelper/core/constants/campus_config.dart';
 import 'package:JWHelper/core/constants/config.dart';
 import 'package:JWHelper/features/notice/data/notice_parser.dart';
 import 'package:JWHelper/features/notice/data/notice_source.dart';
@@ -20,10 +21,10 @@ import 'package:JWHelper/features/notice/domain/school_calendar_item.dart';
 class MergePortalCalendarSource implements SchoolCalendarSource {
   MergePortalCalendarSource({Dio? dio}) : _dio = dio ?? _buildDio();
 
-  static const String origin = SchoolCalendarParser.origin;
-  static const String queryPageUrl =
+  static String get origin => SchoolCalendarParser.origin;
+  static String get queryPageUrl =>
       '$origin${SchoolCalendarParser.queryPagePath}';
-  static final Uri _originUri = Uri.parse(origin);
+  static Uri get _originUri => Uri.parse(origin);
 
   final Dio _dio;
   final Map<String, String> _cookies = {'md5': '1'};
@@ -177,7 +178,7 @@ class MergePortalCalendarSource implements SchoolCalendarSource {
     final firstTry = await _downloadImage(uri);
     if (firstTry != null) return firstTry;
 
-    if (uri.host.endsWith('.sdpei.edu.cn')) {
+    if (CampusConfig.isTrustedHost(uri.host)) {
       final ssoHeader = _ssoCookieHeader;
       if (ssoHeader.isNotEmpty) {
         return _downloadImage(uri, cookieHeader: ssoHeader);
@@ -352,7 +353,7 @@ class MergePortalCalendarSource implements SchoolCalendarSource {
 
   bool _isSsoRedirect(String location) {
     final lower = location.toLowerCase();
-    return lower.contains('sso.sdpei.edu.cn') ||
+    return CampusConfig.containsSsoHost(lower) ||
         lower.contains('code=0x0100') ||
         lower.contains('locationurl=');
   }
@@ -360,7 +361,7 @@ class MergePortalCalendarSource implements SchoolCalendarSource {
   bool _looksLikeLoginPage(String body) {
     if (body.isEmpty || body.length > 20000) return false;
     final lower = body.toLowerCase();
-    return lower.contains('sso.sdpei.edu.cn') ||
+    return CampusConfig.containsSsoHost(lower) ||
         (lower.contains('<div id="app"') && lower.contains('sso'));
   }
 

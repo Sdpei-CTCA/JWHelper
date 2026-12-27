@@ -435,12 +435,16 @@ class _NativeLiquidTabBar extends StatefulWidget {
     required this.items,
     required this.onDestinationSelected,
     required this.opacity,
+    this.overrideIsDark,
+    this.overrideTintColor,
   });
 
   final int selectedIndex;
   final List<LiquidGlassNavItem> items;
   final ValueChanged<int> onDestinationSelected;
   final double opacity;
+  final bool? overrideIsDark;
+  final Color? overrideTintColor;
 
   @override
   State<_NativeLiquidTabBar> createState() => _NativeLiquidTabBarState();
@@ -454,8 +458,9 @@ class _NativeLiquidTabBarState extends State<_NativeLiquidTabBar> {
     final theme = Theme.of(context);
     return <String, dynamic>{
       'selectedIndex': widget.selectedIndex,
-      'isDark': theme.brightness == Brightness.dark,
-      'tintArgb': theme.colorScheme.primary.toARGB32(),
+      'isDark': widget.overrideIsDark ?? (theme.brightness == Brightness.dark),
+      'tintArgb':
+          (widget.overrideTintColor ?? theme.colorScheme.primary).toARGB32(),
       'opacity': widget.opacity.clamp(0.0, 1.0),
       'items': widget.items
           .map(
@@ -555,12 +560,16 @@ class LiquidGlassFloatingNavBar extends StatelessWidget {
     required this.items,
     required this.onDestinationSelected,
     this.opacity = 1.0,
+    this.overrideIsDark,
+    this.overrideTintColor,
   });
 
   final int selectedIndex;
   final List<LiquidGlassNavItem> items;
   final ValueChanged<int> onDestinationSelected;
   final double opacity;
+  final bool? overrideIsDark;
+  final Color? overrideTintColor;
 
   @override
   Widget build(BuildContext context) {
@@ -570,12 +579,14 @@ class LiquidGlassFloatingNavBar extends StatelessWidget {
         items: items,
         onDestinationSelected: onDestinationSelected,
         opacity: opacity,
+        overrideIsDark: overrideIsDark,
+        overrideTintColor: overrideTintColor,
       );
     }
 
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final primary = theme.colorScheme.primary;
+    final isDark = overrideIsDark ?? (theme.brightness == Brightness.dark);
+    final primary = overrideTintColor ?? theme.colorScheme.primary;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final count = items.length;
     final alignX = count <= 1 ? 0.0 : -1.0 + (2.0 * selectedIndex / (count - 1));

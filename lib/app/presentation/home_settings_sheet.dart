@@ -5,11 +5,15 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:JWHelper/app/cache/storage_cleanup_service.dart';
 import 'package:JWHelper/app/presentation/background_sync_tiles.dart';
+import 'package:JWHelper/app/presentation/privacy_disclaimer_dialog.dart';
 import 'package:JWHelper/app/presentation/reminder_diagnostics_tile.dart';
 import 'package:JWHelper/app/presentation/widget_settings_sheet.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
+import 'package:JWHelper/core/security/smart_sdpei_biometric_guard.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_account_form.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
+import 'package:JWHelper/features/library/data/book_cover_service.dart';
+import 'package:JWHelper/features/library/presentation/library_provider.dart';
 import 'package:JWHelper/features/notice/presentation/notice_provider.dart';
 import 'package:JWHelper/features/notice/presentation/school_calendar_provider.dart';
 import 'package:JWHelper/features/schedule/presentation/wallpaper_settings_screen.dart';
@@ -104,6 +108,8 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
   late Future<int> _tempBytesFuture;
   bool _reminderEnabled = true;
   bool _examReminderEnabled = true;
+  bool _borrowReminderEnabled = true;
+  bool _libraryAutoCoverEnabled = true;
   bool _clearingCache = false;
 
   @override
@@ -115,6 +121,33 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
     _unmetPermissionsFuture = WidgetPermissionService.getUnmetRequirements();
     _tempBytesFuture = StorageCleanupService.estimateTempBytes();
     _loadReminderEnabled();
+    _loadLibraryCoverSetting();
+  }
+
+  Future<void> _loadLibraryCoverSetting() async {
+    final enabled = await BookCoverService.readAutoCoverEnabled();
+    if (!mounted) return;
+    setState(() => _libraryAutoCoverEnabled = enabled);
+  }
+
+  Future<void> _toggleLibraryAutoCover(bool nextValue) async {
+    setState(() => _libraryAutoCoverEnabled = nextValue);
+    await BookCoverService.saveAutoCoverEnabled(nextValue);
+    if (!mounted) return;
+    var syncedProvider = false;
+    try {
+      await context.read<LibraryProvider>().setAutoFetchCovers(nextValue);
+      syncedProvider = true;
+    } on ProviderNotFoundException {
+      // Optional in partial widget trees.
+    }
+    if (!nextValue && !syncedProvider) {
+      await BookCoverService.clearDiskCache();
+    }
+    if (!mounted) return;
+    setState(() {
+      _tempBytesFuture = StorageCleanupService.estimateTempBytes();
+    });
   }
 
   Future<void> _handleClearTransientCache() async {
@@ -130,6 +163,11 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
       }
       try {
         context.read<SchoolCalendarProvider>().trimMemory(aggressive: true);
+      } on ProviderNotFoundException {
+        // Optional in partial widget trees.
+      }
+      try {
+        context.read<LibraryProvider>().trimMemory();
       } on ProviderNotFoundException {
         // Optional in partial widget trees.
       }
@@ -157,12 +195,38 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
     final results = await Future.wait([
       service.isEnabled,
       service.isExamReminderEnabled,
+      service.isBorrowReminderEnabled,
     ]);
     if (!mounted) return;
     setState(() {
       _reminderEnabled = results[0];
       _examReminderEnabled = results[1];
+      _borrowReminderEnabled = results[2];
     });
+  }
+
+  Future<void> _toggleBorrowReminder(bool newValue) async {
+    if (newValue) {
+      final granted = await ensureNotificationPermission(
+        context,
+        rationale: '还书到期提醒功能需要通知权限。请在系统设置中允许「教务小助手」发送通知。',
+      );
+      if (!granted || !mounted) return;
+    }
+
+    await NotificationService().setBorrowReminderEnabled(newValue);
+    if (!mounted) return;
+    setState(() => _borrowReminderEnabled = newValue);
+
+    if (newValue) {
+      try {
+        await context.read<LibraryProvider>().syncBorrowReminders(force: true);
+      } on ProviderNotFoundException {
+        // Partial widget trees may not mount LibraryProvider.
+      }
+    } else {
+      await NotificationService().cancelBorrowReminders();
+    }
   }
 
   Future<void> _toggleExamReminder(bool newValue) async {
@@ -539,6 +603,18 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
           );
         },
       ),
+      _divider(),
+      SwitchListTile(
+        secondary: Icon(Icons.auto_stories_outlined, color: primaryColor),
+        title: const Text('图书封面自动获取'),
+        subtitle: const Text(
+          '按 ISBN 自动加载封面，超过 7 天未使用自动清理缓存',
+          style: TextStyle(fontSize: 12),
+        ),
+        value: _libraryAutoCoverEnabled,
+        activeThumbColor: Theme.of(context).colorScheme.secondary,
+        onChanged: _toggleLibraryAutoCover,
+      ),
     ];
   }
 
@@ -566,6 +642,18 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
         onChanged: _toggleExamReminder,
       ),
       _divider(),
+      SwitchListTile(
+        secondary: Icon(Icons.menu_book_outlined, color: primaryColor),
+        title: const Text('还书到期提醒'),
+        subtitle: const Text(
+          '还书前 3 天、前 1 天与到期日 09:00 提醒',
+          style: TextStyle(fontSize: 12),
+        ),
+        value: _borrowReminderEnabled,
+        activeThumbColor: theme.colorScheme.secondary,
+        onChanged: _toggleBorrowReminder,
+      ),
+      _divider(),
       BackgroundSyncTiles(accentColor: primaryColor),
       _divider(),
       ReminderDiagnosticsTile(accentColor: primaryColor),
@@ -573,6 +661,10 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
   }
 
   List<Widget> _buildAccountTiles(Color primaryColor) {
+    final biometricGuard = SmartSdpeiBiometricGuard.maybeOf(
+      context,
+      listen: true,
+    );
     return [
       Selector<AttendanceProvider, String>(
         selector: (_, p) => p.savedUsername,
@@ -588,10 +680,61 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
             ),
             trailing:
                 const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
-            onTap: () => AttendanceAccountDialog.show(context),
+            onTap: () async {
+              final guard = SmartSdpeiBiometricGuard.maybeOf(context);
+              if (guard != null && guard.enabled) {
+                final ok = await guard.verifyAccess(
+                  resourceName: '智慧山体账号设置',
+                );
+                if (!ok || !context.mounted) return;
+              }
+              await AttendanceAccountDialog.show(context);
+            },
           );
         },
       ),
+      if (biometricGuard != null) ...[
+        _divider(),
+        SwitchListTile(
+          secondary: Icon(Icons.lock_outline, color: primaryColor),
+          title: const Text('进入应用前验证'),
+          subtitle: const Text(
+            '打开应用或从后台返回时验证指纹/人脸',
+            style: TextStyle(fontSize: 12),
+          ),
+          value: biometricGuard.appLaunchEnabled,
+          activeThumbColor: Theme.of(context).colorScheme.secondary,
+          onChanged: (nextValue) async {
+            final result = await biometricGuard.setAppLaunchEnabled(nextValue);
+            if (!mounted || result.success) return;
+            if (result.message.isNotEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(result.message)),
+              );
+            }
+          },
+        ),
+        _divider(),
+        SwitchListTile(
+          secondary: Icon(Icons.fingerprint, color: primaryColor),
+          title: const Text('访问智慧山体前验证'),
+          subtitle: const Text(
+            '进入考勤、公告、校历、数字学生证、图书馆及账号设置前验证指纹/人脸',
+            style: TextStyle(fontSize: 12),
+          ),
+          value: biometricGuard.enabled,
+          activeThumbColor: Theme.of(context).colorScheme.secondary,
+          onChanged: (nextValue) async {
+            final result = await biometricGuard.setEnabled(nextValue);
+            if (!mounted || result.success) return;
+            if (result.message.isNotEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(result.message)),
+              );
+            }
+          },
+        ),
+      ],
     ];
   }
 
@@ -628,6 +771,17 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
           Navigator.pop(context);
           widget.onCheckUpdate();
         },
+      ),
+      _divider(),
+      ListTile(
+        leading: Icon(Icons.verified_user_outlined, color: primaryColor),
+        title: const Text('隐私说明与免责声明'),
+        subtitle: const Text(
+          '非官方声明、本地加密存储与数据流向说明',
+          style: TextStyle(fontSize: 12),
+        ),
+        trailing: const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
+        onTap: () => PrivacyDisclaimerDialog.show(context),
       ),
       _divider(),
       ListTile(

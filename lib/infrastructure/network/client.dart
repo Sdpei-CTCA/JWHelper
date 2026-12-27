@@ -39,11 +39,16 @@ class ApiClient {
 
     dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
-        debugPrint("--> [${options.method}] ${options.uri}");
+        if (kDebugMode) {
+          debugPrint("--> [${options.method}] ${options.uri}");
+        }
         return handler.next(options);
       },
       onResponse: (response, handler) {
-        debugPrint("<-- [${response.statusCode}] ${response.requestOptions.uri}");
+        if (kDebugMode) {
+          debugPrint(
+              "<-- [${response.statusCode}] ${response.requestOptions.uri}");
+        }
         if (shouldCheckLoginTimeout(response.requestOptions.uri) &&
             isLoginTimeoutBody(response.data)) {
           final error = LoginSessionExpiredException();
@@ -81,11 +86,13 @@ class ApiClient {
         return handler.next(response);
       },
       onError: (DioException e, handler) async {
-        debugPrint("<-- Error: ${e.message} at ${e.requestOptions.uri}");
-        if (e.type == DioExceptionType.connectionTimeout ||
-            e.type == DioExceptionType.receiveTimeout ||
-            e.type == DioExceptionType.sendTimeout) {
-          debugPrint("Network timeout: ${e.message}");
+        if (kDebugMode) {
+          debugPrint("<-- Error: ${e.message} at ${e.requestOptions.uri}");
+          if (e.type == DioExceptionType.connectionTimeout ||
+              e.type == DioExceptionType.receiveTimeout ||
+              e.type == DioExceptionType.sendTimeout) {
+            debugPrint("Network timeout: ${e.message}");
+          }
         }
 
         final attempt = NetworkRetry.attemptFor(e.requestOptions);
@@ -93,8 +100,10 @@ class ApiClient {
             NetworkRetry.isRetriable(e)) {
           NetworkRetry.markNextAttempt(e.requestOptions);
           NetworkRetry.prepareForRetry(e.requestOptions);
-          debugPrint(
-              "Retrying request (${attempt + 1}/${NetworkRetry.maxRetries}): ${e.requestOptions.uri}");
+          if (kDebugMode) {
+            debugPrint(
+                "Retrying request (${attempt + 1}/${NetworkRetry.maxRetries}): ${e.requestOptions.uri}");
+          }
           await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
           try {
             final response = await dio.fetch(e.requestOptions);

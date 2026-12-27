@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:JWHelper/app/cache/offline_cache_keys.dart';
+import 'package:JWHelper/core/constants/campus_config.dart';
 import 'package:JWHelper/features/attendance/data/attendance_credential_store.dart';
 import 'package:JWHelper/features/attendance/data/sso_token_service.dart';
 import 'package:JWHelper/features/exam/domain/exam.dart';
@@ -119,6 +120,7 @@ class BackgroundSync {
 
   /// 后台任务主体。两个开关都关时直接返回。
   static Future<void> runOnce() async {
+    await CampusConfig.init();
     final prefs = await SharedPreferences.getInstance();
     final noticeEnabled = prefs.getBool(noticePollingKey) ?? false;
     final classEnabled = prefs.getBool(classPollingKey) ?? false;

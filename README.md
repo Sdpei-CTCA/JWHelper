@@ -5,7 +5,7 @@
 <div align="center">基于 Flutter 开发的山东体育学院教务系统数据查看APP，提供课表（支持自定义编辑、调课与更多快捷功能）、数字学生证（离线缓存）、考试与考前提醒、成绩、学业进度查询，以及智慧考勤签到、通知公告中心、教学评价辅助、桌面小组件、iOS 液态玻璃适配与多端运行能力。</div>
 <div align="center">
   <p>
-    <a href="https://github.com/Sdpei-CTCA/JWHelper/releases"><img src="https://img.shields.io/badge/version-1.5.4-blue" alt="Version"></a>
+    <a href="https://github.com/Sdpei-CTCA/JWHelper/releases"><img src="https://img.shields.io/badge/version-1.5.5-blue" alt="Version"></a>
     <a href="https://github.com/Sdpei-CTCA/JWHelper/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
     <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.44.0%2B-02569B?logo=flutter&logoColor=white" alt="Flutter"></a>
     <a href="https://dart.dev"><img src="https://img.shields.io/badge/Dart-%3E%3D3.12.0-0175C2?logo=dart&logoColor=white" alt="Dart"></a>
@@ -368,6 +368,26 @@ flutter analyze lib
 ```
 
 当前项目常见的是样式优化级别提示，不一定是功能性错误。
+
+## 校园接口配置（编译期注入）
+
+为保护校方接口与客户端标识，项目将所有校园域名、SSO `client_id` 与馆藏代码抽离至编译期配置（[campus_config.example.json](campus_config.example.json)）：
+
+1. 复制 `campus_config.example.json` 为 `campus_config.json`（已加入 `.gitignore`，不会提交到 Git）并填入对应校园接口参数；
+2. 本地运行或打包时通过 `--dart-define-from-file=campus_config.json` 注入：
+
+```bash
+flutter run --dart-define-from-file=campus_config.json
+flutter build apk --release --obfuscate --split-debug-info=./debug-info --split-per-abi --dart-define-from-file=campus_config.json
+```
+
+3. GitHub Actions 发布时可在仓库 Secrets 中配置 `CAMPUS_CONFIG_JSON`，工作流会自动注入并生成 `.sha256` 校验文件供客户端验证安装包完整性。
+
+## 开源免责声明与合规边界
+
+- **非官方身份**：本项目为第三方开源学习与校园效率工具，**并非山东体育学院或任何高校/教务厂商官方应用**。
+- **数据流向**：应用不包含自建后端服务器，用户账号凭据仅在设备本地加密存储，并直接向用户配置的校园官方 HTTPS 接口发起请求。
+- **禁止滥用**：本项目仅供个人日常查询与正常校园事务使用；离线数字学生证快照仅供无网应急参考，请遵守现场核验规定。**严禁任何个人或组织将本代码及其二次修改版本用于代签、虚拟定位、自动刷接口、撞库或破坏校园系统正常运行**，由此引发的一切责任与后果均由使用者或二次修改者自行承担。
 
 ## 许可证与来源说明
 

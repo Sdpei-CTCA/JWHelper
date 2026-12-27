@@ -129,12 +129,29 @@ jobs:
             echo "No signing secrets configured; building with debug signing."
           fi
 
+      - name: Configure campus endpoints
+        env:
+          CAMPUS_CONFIG_JSON: ${{ secrets.CAMPUS_CONFIG_JSON }}
+        run: |
+          if [ -n "$CAMPUS_CONFIG_JSON" ]; then
+            printf '%s\n' "$CAMPUS_CONFIG_JSON" > campus_config.json
+            echo "CAMPUS_DEFINE_FLAG=--dart-define-from-file=campus_config.json" >> "$GITHUB_ENV"
+            echo "Using campus_config.json from GitHub Secrets."
+          else
+            echo "CAMPUS_DEFINE_FLAG=" >> "$GITHUB_ENV"
+            echo "CAMPUS_CONFIG_JSON secret not set; building with placeholder defaults."
+          fi
+
       - name: Build release APK
         run: |
-          flutter build apk --release --obfuscate --split-debug-info=./debug-info --split-per-abi
+          flutter build apk --release --obfuscate --split-debug-info=./debug-info --split-per-abi ${CAMPUS_DEFINE_FLAG}
+          rm -f campus_config.json
           mkdir -p release-assets
           cp build/app/outputs/flutter-apk/app-*-release.apk release-assets/
           cp build/app/outputs/flutter-apk/app-*-release.apk.sha1 release-assets/
+          for apk in release-assets/app-*-release.apk; do
+            sha256sum "$apk" | awk '{print $1}' > "${apk}.sha256"
+          done
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -177,10 +194,24 @@ jobs:
           cd ios
           pod install
 
+      - name: Configure campus endpoints
+        env:
+          CAMPUS_CONFIG_JSON: ${{ secrets.CAMPUS_CONFIG_JSON }}
+        run: |
+          if [ -n "$CAMPUS_CONFIG_JSON" ]; then
+            printf '%s\n' "$CAMPUS_CONFIG_JSON" > campus_config.json
+            echo "CAMPUS_DEFINE_FLAG=--dart-define-from-file=campus_config.json" >> "$GITHUB_ENV"
+            echo "Using campus_config.json from GitHub Secrets."
+          else
+            echo "CAMPUS_DEFINE_FLAG=" >> "$GITHUB_ENV"
+            echo "CAMPUS_CONFIG_JSON secret not set; building with placeholder defaults."
+          fi
+
       - name: Build iOS (no codesign)
         run: |
           xcodebuild -version
-          flutter build ios --release --no-codesign --obfuscate --split-debug-info=./debug-info-ios
+          flutter build ios --release --no-codesign --obfuscate --split-debug-info=./debug-info-ios ${CAMPUS_DEFINE_FLAG}
+          rm -f campus_config.json
 
       - name: Package unsigned IPA with Payload
         run: |
@@ -270,4 +301,5 @@ jobs:
           artifacts: |
             release-assets/*.apk
             release-assets/*.sha1
+            release-assets/*.sha256
             release-assets/*.ipa

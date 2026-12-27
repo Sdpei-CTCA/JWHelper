@@ -1,4 +1,5 @@
 import Flutter
+import LocalAuthentication
 import UIKit
 
 @main
@@ -26,6 +27,58 @@ import UIKit
         NativeLiquidButtonViewFactory(messenger: messenger),
         withId: "edu.sdpei.JWSystem/native_liquid_button"
       )
+
+      let biometricChannel = FlutterMethodChannel(
+        name: "edu.sdpei.JWSystem/biometric_auth",
+        binaryMessenger: messenger
+      )
+      biometricChannel.setMethodCallHandler { call, result in
+        switch call.method {
+        case "checkAvailability":
+          let context = LAContext()
+          var error: NSError?
+          let available = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+          let bioType = context.biometryType
+          let hasBiometric = available && (bioType == .faceID || bioType == .touchID)
+          let label: String
+          if !available {
+            label = "不可用"
+          } else if bioType == .faceID {
+            label = "面容 ID"
+          } else if bioType == .touchID {
+            label = "触控 ID"
+          } else {
+            label = "锁屏密码"
+          }
+          result([
+            "available": available,
+            "hasBiometric": hasBiometric,
+            "label": label,
+          ])
+        case "authenticate":
+          let args = call.arguments as? [String: Any]
+          let reason = (args?["reason"] as? String) ?? "请验证您的身份"
+          let context = LAContext()
+          context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, evalError in
+            DispatchQueue.main.async {
+              if success {
+                result(["success": true, "cancelled": false, "message": ""])
+                return
+              }
+              let nsError = evalError as NSError?
+              let code = nsError.map { LAError.Code(rawValue: $0.code) } ?? nil
+              let cancelled = (code == .userCancel || code == .systemCancel || code == .appCancel)
+              result([
+                "success": false,
+                "cancelled": cancelled,
+                "message": cancelled ? "已取消验证" : (nsError?.localizedDescription ?? "验证失败"),
+              ])
+            }
+          }
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
     }
 
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)

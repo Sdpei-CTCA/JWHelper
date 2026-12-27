@@ -5,12 +5,14 @@ class ParsedRelease {
   final String version;
   final String releaseNotes;
   final String? downloadUrl;
+  final String? sha256Url;
 
   const ParsedRelease({
     this.platform = ReleasePlatform.github,
     required this.version,
     required this.releaseNotes,
     this.downloadUrl,
+    this.sha256Url,
   });
 }
 
@@ -18,12 +20,14 @@ class MergedUpdateInfo {
   final String latestVersion;
   final String releaseNotes;
   final String? downloadUrl;
+  final String? sha256Url;
   final ReleasePlatform downloadPlatform;
 
   const MergedUpdateInfo({
     required this.latestVersion,
     required this.releaseNotes,
     required this.downloadUrl,
+    this.sha256Url,
     this.downloadPlatform = ReleasePlatform.github,
   });
 }
@@ -55,6 +59,7 @@ MergedUpdateInfo resolveRelease(ParsedRelease? github) {
     latestVersion: github.version,
     releaseNotes: github.releaseNotes,
     downloadUrl: github.downloadUrl,
+    sha256Url: github.sha256Url,
     downloadPlatform: ReleasePlatform.github,
   );
 }

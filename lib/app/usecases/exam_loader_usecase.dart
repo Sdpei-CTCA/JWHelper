@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:JWHelper/app/cache/json_file_cache_store.dart';
 import 'package:JWHelper/app/cache/offline_cache_keys.dart';
 import 'package:JWHelper/features/exam/data/exam_service.dart';
 import 'package:JWHelper/features/exam/domain/exam.dart';
@@ -33,12 +34,13 @@ class ExamLoaderUsecase {
   static String examsKey(String semId, String roundId, String username) =>
       'exams_${semId}_${roundId}_$username';
 
-  static List<T>? _readCachedList<T>(
+  static Future<List<T>?> _readCachedList<T>(
     SharedPreferences prefs,
     String key,
     T Function(Map<String, dynamic>) fromJson,
-  ) {
-    final cachedData = prefs.getString(key);
+  ) async {
+    final cachedData =
+        await JsonFileCacheStore.instance.readString(key, prefs: prefs);
     if (cachedData == null || cachedData.isEmpty) return null;
     try {
       final decoded = jsonDecode(cachedData);
@@ -61,7 +63,7 @@ class ExamLoaderUsecase {
     final prefs = await SharedPreferences.getInstance();
     final key = semestersKey(username);
     if (!forceRefresh) {
-      final cached = _readCachedList(prefs, key, Semester.fromJson);
+      final cached = await _readCachedList(prefs, key, Semester.fromJson);
       if (cached != null) {
         return ExamSemestersResult(semesters: cached);
       }
@@ -71,11 +73,11 @@ class ExamLoaderUsecase {
       final semesters = await service.getSemesters();
       final String encoded =
           jsonEncode(semesters.map((e) => e.toJson()).toList());
-      await prefs.setString(key, encoded);
+      await JsonFileCacheStore.instance.writeString(key, encoded, prefs: prefs);
       return ExamSemestersResult(semesters: semesters);
     } catch (e) {
       debugPrint('Error loading exam semesters: $e');
-      final cached = _readCachedList(prefs, key, Semester.fromJson);
+      final cached = await _readCachedList(prefs, key, Semester.fromJson);
       if (cached != null) {
         return ExamSemestersResult(semesters: cached);
       }
@@ -93,7 +95,7 @@ class ExamLoaderUsecase {
     final key = roundsKey(semId, username);
 
     if (!forceRefresh) {
-      final cached = _readCachedList(prefs, key, ExamRound.fromJson);
+      final cached = await _readCachedList(prefs, key, ExamRound.fromJson);
       if (cached != null) {
         return ExamRoundsResult(rounds: cached);
       }
@@ -102,11 +104,11 @@ class ExamLoaderUsecase {
     try {
       final rounds = await service.getExamRounds(semId);
       final String encoded = jsonEncode(rounds.map((e) => e.toJson()).toList());
-      await prefs.setString(key, encoded);
+      await JsonFileCacheStore.instance.writeString(key, encoded, prefs: prefs);
       return ExamRoundsResult(rounds: rounds);
     } catch (e) {
       debugPrint('Error loading exam rounds: $e');
-      final cached = _readCachedList(prefs, key, ExamRound.fromJson);
+      final cached = await _readCachedList(prefs, key, ExamRound.fromJson);
       if (cached != null) {
         return ExamRoundsResult(rounds: cached);
       }
@@ -125,7 +127,7 @@ class ExamLoaderUsecase {
     final key = examsKey(semId, roundId, username);
 
     if (!forceRefresh) {
-      final cached = _readCachedList(prefs, key, Exam.fromJson);
+      final cached = await _readCachedList(prefs, key, Exam.fromJson);
       if (cached != null) {
         return ExamListResult(exams: cached, loaded: true);
       }
@@ -134,11 +136,11 @@ class ExamLoaderUsecase {
     try {
       final exams = await service.getExamList(semId, roundId);
       final String encoded = jsonEncode(exams.map((e) => e.toJson()).toList());
-      await prefs.setString(key, encoded);
+      await JsonFileCacheStore.instance.writeString(key, encoded, prefs: prefs);
       return ExamListResult(exams: exams, loaded: true);
     } catch (e) {
       debugPrint('Error loading exams: $e');
-      final cached = _readCachedList(prefs, key, Exam.fromJson);
+      final cached = await _readCachedList(prefs, key, Exam.fromJson);
       if (cached != null) {
         return ExamListResult(exams: cached, loaded: true);
       }
@@ -164,7 +166,7 @@ class ExamLoaderUsecase {
     final prefs = await SharedPreferences.getInstance();
     final String key = examsKey(semId, etId, username);
     final String encoded = jsonEncode(exams.map((e) => e.toJson()).toList());
-    await prefs.setString(key, encoded);
+    await JsonFileCacheStore.instance.writeString(key, encoded, prefs: prefs);
     return ExamListResult(exams: exams, loaded: true);
   }
 }

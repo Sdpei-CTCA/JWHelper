@@ -1,12 +1,19 @@
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:JWHelper/app/cache/json_file_cache_store.dart';
 import 'package:JWHelper/features/notice/domain/notice_item.dart';
 
 /// 通知模块的本地存储：列表缓存、已读/已见集合、提醒开关与节流时间。
 ///
 /// 全部按账号（智慧山体学号）分键：换账号后不会看到上一个人的已读状态。
 class NoticeCacheStore {
+  NoticeCacheStore({
+    JsonFileCacheStore fileStore = JsonFileCacheStore.instance,
+  }) : _fileStore = fileStore; // ignore: prefer_initializing_formals
+
+  final JsonFileCacheStore _fileStore;
+
   static const String _listPrefix = 'notice_list_v1';
   static const String _readPrefix = 'notice_read_v1';
   static const String _knownPrefix = 'notice_known_v1';
@@ -22,14 +29,12 @@ class NoticeCacheStore {
   String knownKey(String username) => '${_knownPrefix}_${_suffix(username)}';
 
   Future<void> saveList(String username, List<NoticeItem> items) async {
-    final prefs = await SharedPreferences.getInstance();
     final payload = jsonEncode(items.map((e) => e.toJson()).toList());
-    await prefs.setString(listKey(username), payload);
+    await _fileStore.writeString(listKey(username), payload);
   }
 
   Future<List<NoticeItem>> readList(String username) async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(listKey(username));
+    final raw = await _fileStore.readString(listKey(username));
     if (raw == null || raw.isEmpty) return const [];
 
     try {

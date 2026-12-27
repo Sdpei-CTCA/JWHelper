@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:JWHelper/shared/theme/wallpaper_adaptive_style.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 
 /// 课表外观自定义页顶部的双布局（列表/网格）手机预览组件。
@@ -42,6 +43,19 @@ class WallpaperPreviewSection extends StatelessWidget {
     final tabBg = isDark ? const Color(0xFF1A1A1A) : Colors.white;
     final appBarBg = isDark ? const Color(0xFF252525) : Colors.white;
     final dividerColor = Colors.grey.withValues(alpha: 0.15);
+    final adaptive = WallpaperAdaptivePalette.resolve(
+      hasWallpaper: provider.wallpaperPath != null,
+      wallpaperTopLuma: provider.topLuminance,
+      wallpaperBodyLuma: provider.bodyLuminance,
+      wallpaperBottomLuma: provider.bottomLuminance,
+      wallpaperFadeOpacity: provider.opacity,
+      appBarOpacity: provider.appBarOpacity,
+      navBarOpacity: provider.navBarOpacity,
+      scaffoldBgColor: theme.scaffoldBackgroundColor,
+      barBgColor: appBarBg,
+      primaryColor: accent,
+      isDarkTheme: isDark,
+    );
 
     Widget phoneShell({
       required double frameWidth,
@@ -119,14 +133,14 @@ class WallpaperPreviewSection extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.fromLTRB(10, 6, 10, 5),
                       color: appBarBg.withValues(alpha: provider.appBarOpacity),
-                      child: Text(
+                      child: OutlinedAdaptiveText(
                         '第1周 · 周一',
+                        outlineColor: adaptive.appBarOutlineColor,
+                        strokeWidth: 1.4,
                         style: TextStyle(
                           fontSize: 8,
                           fontWeight: FontWeight.w600,
-                          color: provider.appBarOpacity < 0.35
-                              ? accent
-                              : textColor,
+                          color: adaptive.appBarTitleColor,
                         ),
                       ),
                     ),
@@ -146,8 +160,16 @@ class WallpaperPreviewSection extends StatelessWidget {
                             navIcons[i],
                             size: 10,
                             color: active
-                                ? accent
-                                : subTextColor.withValues(alpha: 0.65),
+                                ? adaptive.navSelectedColor
+                                : adaptive.navUnselectedColor,
+                            shadows: adaptive.navOutlineColor != null
+                                ? [
+                                    Shadow(
+                                      color: adaptive.navOutlineColor!,
+                                      blurRadius: 2,
+                                    ),
+                                  ]
+                                : null,
                           );
                         }),
                       ),
@@ -374,7 +396,8 @@ class WallpaperPreviewSection extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 7,
                                 fontWeight: FontWeight.bold,
-                                color: subTextColor,
+                                color: adaptive.bodySecondaryTextColor,
+                                shadows: adaptive.bodyTextShadows,
                               ),
                             ),
                           ),

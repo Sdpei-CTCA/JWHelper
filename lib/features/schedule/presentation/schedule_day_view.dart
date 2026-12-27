@@ -84,6 +84,33 @@ class _DayScheduleView extends StatelessWidget {
 
     final dayItems = groupedSchedule[dayIndex] ?? const [];
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final theme = Theme.of(context);
+    final wpState = context.select<
+        WallpaperProvider,
+        ({
+          bool hasWallpaper,
+          double opacity,
+          double bodyLuminance,
+        })>(
+      (w) => (
+        hasWallpaper: w.wallpaperPath != null,
+        opacity: w.opacity,
+        bodyLuminance: w.bodyLuminance,
+      ),
+    );
+    final adaptive = WallpaperAdaptivePalette.resolve(
+      hasWallpaper: wpState.hasWallpaper,
+      wallpaperTopLuma: wpState.bodyLuminance,
+      wallpaperBodyLuma: wpState.bodyLuminance,
+      wallpaperBottomLuma: wpState.bodyLuminance,
+      wallpaperFadeOpacity: wpState.opacity,
+      appBarOpacity: 1.0,
+      navBarOpacity: 1.0,
+      scaffoldBgColor: theme.scaffoldBackgroundColor,
+      barBgColor: theme.appBarTheme.backgroundColor ?? theme.colorScheme.surface,
+      primaryColor: theme.colorScheme.primary,
+      isDarkTheme: theme.brightness == Brightness.dark,
+    );
 
     if (!isEditing && dayItems.isEmpty) {
       return GestureDetector(
@@ -94,16 +121,30 @@ class _DayScheduleView extends StatelessWidget {
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.only(bottom: bottomInset),
-            children: const [
-              SizedBox(height: 100),
+            children: [
+              const SizedBox(height: 100),
               Center(
-                child: Text('今天没有课哦 ~', style: TextStyle(color: Colors.grey)),
+                child: Text(
+                  '今天没有课哦 ~',
+                  style: TextStyle(
+                    color: wpState.hasWallpaper
+                        ? adaptive.bodySecondaryTextColor
+                        : Colors.grey,
+                    shadows: adaptive.bodyTextShadows,
+                  ),
+                ),
               ),
-              SizedBox(height: 8),
+              const SizedBox(height: 8),
               Center(
                 child: Text(
                   '长按空白处可编辑或添加课程',
-                  style: TextStyle(color: Colors.grey, fontSize: 12),
+                  style: TextStyle(
+                    color: wpState.hasWallpaper
+                        ? adaptive.bodyTertiaryTextColor
+                        : Colors.grey,
+                    fontSize: 12,
+                    shadows: adaptive.bodyTextShadows,
+                  ),
                 ),
               ),
             ],
@@ -127,23 +168,15 @@ class _DayScheduleView extends StatelessWidget {
     final afternoonWidgets = <Widget>[];
     final eveningWidgets = <Widget>[];
 
-    var cardIndex = 0;
     for (final entry in resolvedGroups) {
-      final groupWidget = AppEntrance.staggered(
-        index: cardIndex++,
-        maxAnimatedIndex: 7,
-        step: const Duration(milliseconds: 28),
-        duration: const Duration(milliseconds: 230),
-        slideOffset: const Offset(0, 0.05),
-        child: _CourseGroup(
-          items: entry.group,
-          currentWeek: currentWeek,
-          nowNotifier: nowNotifier,
-          primarySelections: primarySelections,
-          onPrimaryChanged: onPrimaryChanged,
-          isEditing: isEditing,
-          onEnterEditMode: onEnterEditMode,
-        ),
+      final groupWidget = _CourseGroup(
+        items: entry.group,
+        currentWeek: currentWeek,
+        nowNotifier: nowNotifier,
+        primarySelections: primarySelections,
+        onPrimaryChanged: onPrimaryChanged,
+        isEditing: isEditing,
+        onEnterEditMode: onEnterEditMode,
       );
 
       switch (PeriodTimeTable.sessionForPeriod(entry.primary.startPeriod)) {
@@ -166,7 +199,7 @@ class _DayScheduleView extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
           children: [
             if (isEditing || morningWidgets.isNotEmpty) ...[
-              _buildSectionHeader(context, '上午'),
+              _buildSectionHeader(context, '上午', adaptive),
               ...morningWidgets,
               if (isEditing)
                 _buildAddButton(
@@ -180,7 +213,7 @@ class _DayScheduleView extends StatelessWidget {
               const SizedBox(height: 16),
             ],
             if (isEditing || afternoonWidgets.isNotEmpty) ...[
-              _buildSectionHeader(context, '下午'),
+              _buildSectionHeader(context, '下午', adaptive),
               ...afternoonWidgets,
               if (isEditing)
                 _buildAddButton(
@@ -194,7 +227,7 @@ class _DayScheduleView extends StatelessWidget {
               const SizedBox(height: 16),
             ],
             if (isEditing || eveningWidgets.isNotEmpty) ...[
-              _buildSectionHeader(context, '晚上'),
+              _buildSectionHeader(context, '晚上', adaptive),
               ...eveningWidgets,
               if (isEditing)
                 _buildAddButton(
@@ -212,8 +245,12 @@ class _DayScheduleView extends StatelessWidget {
     );
   }
 
-  Widget _buildSectionHeader(BuildContext context, String title) {
-    final primaryColor = Theme.of(context).colorScheme.tertiary;
+  Widget _buildSectionHeader(
+    BuildContext context,
+    String title,
+    WallpaperAdaptivePalette adaptive,
+  ) {
+    final primaryColor = adaptive.bodyAccentColor;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12, top: 4, left: 4),
       child: Row(
@@ -232,7 +269,8 @@ class _DayScheduleView extends StatelessWidget {
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
-              color: Theme.of(context).colorScheme.onSurface,
+              color: adaptive.bodyPrimaryTextColor,
+              shadows: adaptive.bodyTextShadows,
             ),
           ),
         ],
@@ -630,7 +668,7 @@ class _CourseGroupState extends State<_CourseGroup> {
         : rawCard;
 
     if (!widget.isEditing) {
-      return AppPressable(child: card);
+      return card;
     }
 
     return Jiggle(

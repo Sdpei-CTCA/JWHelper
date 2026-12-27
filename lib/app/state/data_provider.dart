@@ -20,6 +20,7 @@ import 'package:JWHelper/app/usecases/grades_loader_usecase.dart';
 import 'package:JWHelper/app/usecases/schedule_loader_usecase.dart';
 import 'package:JWHelper/app/usecases/progress_loader_usecase.dart';
 import 'package:JWHelper/app/usecases/exam_loader_usecase.dart';
+import 'package:JWHelper/app/cache/json_file_cache_store.dart';
 import 'package:JWHelper/app/cache/offline_cache_keys.dart';
 import 'package:JWHelper/app/coordinators/login_data_coordinator.dart';
 import 'package:JWHelper/app/coordinators/exam_selection_coordinator.dart';
@@ -63,6 +64,7 @@ class DataProvider with ChangeNotifier {
       schedule: result.schedule,
       startDay: result.startDay,
       loaded: result.loaded,
+      alreadyMerged: true,
     );
   }
 
@@ -94,8 +96,8 @@ class DataProvider with ChangeNotifier {
   final Map<String, Future<bool>> _inFlightGroupLoads = {};
   int _dataSessionToken = 0;
 
-  void _setSchedule(List<ScheduleItem> next) {
-    _schedule = ScheduleConflict.mergeSameCourseItems(next);
+  void _setSchedule(List<ScheduleItem> next, {bool alreadyMerged = false}) {
+    _schedule = alreadyMerged ? next : ScheduleConflict.mergeSameCourseItems(next);
     _cachedScheduleGroupedByDay = null;
   }
 
@@ -203,7 +205,13 @@ class DataProvider with ChangeNotifier {
             OfflineCacheKeys.belongsToUser(key, _username))
           key,
     ];
-    await Future.wait(removeKeys.map(prefs.remove));
+    await Future.wait([
+      ...removeKeys.map(prefs.remove),
+      JsonFileCacheStore.instance.remove(_gradesCacheKey, prefs: prefs),
+      JsonFileCacheStore.instance.remove(_progressCacheKey, prefs: prefs),
+      JsonFileCacheStore.instance
+          .remove(OfflineCacheKeys.examSemesters(_username), prefs: prefs),
+    ]);
   }
 
   void clearAll() {

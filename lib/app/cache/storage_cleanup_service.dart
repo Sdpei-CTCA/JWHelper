@@ -5,6 +5,8 @@ import 'package:flutter/painting.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:JWHelper/app/cache/json_file_cache_store.dart';
+import 'package:JWHelper/features/library/data/book_cover_service.dart';
 
 /// 临时文件与 WebView 缓存清理服务：
 ///
@@ -14,24 +16,32 @@ class StorageCleanupService {
   const StorageCleanupService._();
 
   /// 启动后空闲期调用：静默删除过期的临时文件（默认超过 7 天），始终保护当前壁纸文件。
+  /// 同时按闲置时间自动清理长期未使用的图书馆封面缓存。
   static Future<int> pruneStaleTempFiles({
     Duration maxAge = const Duration(days: 7),
   }) async {
     if (kIsWeb) return 0;
+    var reclaimed = 0;
     try {
       final dir = await getTemporaryDirectory();
-      if (!await dir.exists()) return 0;
-      final protectedPaths = await _loadProtectedPaths();
-      final cutoff = DateTime.now().subtract(maxAge);
-      return await deleteMatchingInDirectory(
-        dir,
-        olderThan: cutoff,
-        protectedPaths: protectedPaths,
-      );
+      if (await dir.exists()) {
+        final protectedPaths = await _loadProtectedPaths();
+        final cutoff = DateTime.now().subtract(maxAge);
+        reclaimed += await deleteMatchingInDirectory(
+          dir,
+          olderThan: cutoff,
+          protectedPaths: protectedPaths,
+        );
+      }
     } catch (e) {
       debugPrint('Prune stale temp files failed: $e');
-      return 0;
     }
+    try {
+      reclaimed += await BookCoverService.pruneCoversIfInactive(maxIdle: maxAge);
+    } catch (e) {
+      debugPrint('Prune inactive book covers failed: $e');
+    }
+    return reclaimed;
   }
 
   /// 一键清理全部临时文件、WebView 磁盘缓存与内存图片缓存，返回释放的磁盘字节数。
@@ -72,20 +82,31 @@ class StorageCleanupService {
       debugPrint('Clear WebView cache failed: $e');
     }
 
+    // 4. 清理独立磁盘离线 JSON 缓存（保留课表、壁纸、数字学生证与用户收藏书架）
+    try {
+      reclaimedBytes += await JsonFileCacheStore.clearCacheFiles();
+    } catch (e) {
+      debugPrint('Clear json file cache failed: $e');
+    }
+
     return reclaimedBytes;
   }
 
-  /// 估算临时目录当前可清理的字节数（不包含受保护的壁纸文件）。
+  /// 估算当前可清理的临时文件与离线 JSON 缓存字节数（不包含受保护的壁纸与收藏数据）。
   static Future<int> estimateTempBytes() async {
     if (kIsWeb) return 0;
+    var total = 0;
     try {
       final dir = await getTemporaryDirectory();
-      if (!await dir.exists()) return 0;
-      final protectedPaths = await _loadProtectedPaths();
-      return await _dirSize(dir, protectedPaths: protectedPaths);
-    } catch (_) {
-      return 0;
-    }
+      if (await dir.exists()) {
+        final protectedPaths = await _loadProtectedPaths();
+        total += await _dirSize(dir, protectedPaths: protectedPaths);
+      }
+    } catch (_) {}
+    try {
+      total += await JsonFileCacheStore.estimateCacheBytes();
+    } catch (_) {}
+    return total;
   }
 
   static Future<Set<String>> _loadProtectedPaths() async {

@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:JWHelper/core/constants/campus_config.dart';
+import 'package:JWHelper/core/security/app_security.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_account_form.dart';
 import 'package:JWHelper/features/attendance/presentation/attendance_provider.dart';
 import 'package:JWHelper/features/student_card/data/student_card_cache_store.dart';
@@ -15,9 +18,8 @@ import 'package:JWHelper/features/student_card/data/student_card_cache_store.dar
 /// 打开时优先秒开本地缓存，无网或弱网环境也能直接出示；
 /// 在线刷新成功后会自动将自包含 HTML（含样式与内联图片）落盘更新。
 class StudentCardScreen extends StatefulWidget {
-  static const String studentCardUrl =
-      'https://static.sdpei.edu.cn/h5/#/pages/application/urgent-report/student-card';
-  static const String _baseUrl = 'https://static.sdpei.edu.cn/h5/';
+  static String get studentCardUrl => CampusConfig.studentCardUrl;
+  static String get _baseUrl => CampusConfig.studentCardBaseUrl;
 
   const StudentCardScreen({super.key});
 
@@ -168,7 +170,7 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
                 if (mounted) setState(() => _isLoading = false);
                 return;
               }
-              await _injectSessionToWebView();
+              await _injectSessionToWebView(url);
               if (mounted) setState(() => _isLoading = false);
               if (await _maybeRecoverFromLoginRedirect(url)) {
                 return;
@@ -187,6 +189,13 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
             },
           ),
         );
+
+      final platformController = _controller?.platform;
+      if (platformController is AndroidWebViewController) {
+        platformController
+          ..setAllowFileAccess(false)
+          ..setAllowContentAccess(false);
+      }
     } else {
       _isPreparing = false;
     }
@@ -349,7 +358,7 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
     final lower = url.toLowerCase();
     return lower.contains('/pages/user/login') ||
         lower.contains('caslogin') ||
-        lower.contains('sso.sdpei.edu.cn');
+        CampusConfig.containsSsoHost(lower);
   }
 
   /// 若缓存的票据已在服务端过期导致 H5 跳转到登录页，自动静默重新登录一次并重进学生证。
@@ -495,7 +504,7 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
       if (_activeCtTicket.isNotEmpty) 'CTTICKET=$_activeCtTicket',
       if (_activeToken.isNotEmpty) 'userToken=$_activeToken',
     ];
-    final headers = <String, dynamic>{
+    final trustedHeaders = <String, dynamic>{
       'Referer': StudentCardScreen._baseUrl,
       if (cookieParts.isNotEmpty) 'Cookie': cookieParts.join('; '),
       if (_activeToken.isNotEmpty) 'Authorization': 'Bearer $_activeToken',
@@ -509,22 +518,34 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
         responseType: ResponseType.bytes,
         followRedirects: true,
         validateStatus: (status) => status != null && status >= 200 && status < 300,
-        headers: headers,
       ),
     );
 
-    const maxImageBytes = 1536 * 1024; // 单张图片上限 1.5 MB
+    const maxImageBytes = 1024 * 1024; // 单张内联图片上限 1 MB
+    const maxTotalInlineBytes = 3 * 1024 * 1024; // 单份快照全部内联图片总上限 3 MB
+    var totalInlineBytes = 0;
     final urlToDataUri = <String, String>{};
     try {
       await Future.wait(
         groupedByResolved.entries.map((entry) async {
           final url = entry.key;
           try {
-            final response = await dio.get<List<int>>(url);
+            // 仅向受信任的 HTTPS 校园域名附带 SSO 凭据请求头
+            final reqHeaders = AppSecurity.isTrustedSdpeiOrigin(Uri.tryParse(url))
+                ? trustedHeaders
+                : <String, dynamic>{'Referer': StudentCardScreen._baseUrl};
+            final response = await dio.get<List<int>>(
+              url,
+              options: Options(headers: reqHeaders),
+            );
             final bytes = response.data;
             if (bytes == null || bytes.isEmpty || bytes.length > maxImageBytes) {
               return;
             }
+            if (totalInlineBytes + bytes.length > maxTotalInlineBytes) {
+              return;
+            }
+            totalInlineBytes += bytes.length;
             final headLen = bytes.length < 64 ? bytes.length : 64;
             final head = utf8
                 .decode(bytes.sublist(0, headLen), allowMalformed: true)
@@ -580,12 +601,7 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
   }) async {
     final domains = <String>{
       uri.host,
-      'sdpei.edu.cn',
-      'static.sdpei.edu.cn',
-      'sso.sdpei.edu.cn',
-      'jxzlbz.sdpei.edu.cn',
-      'cloudtopapi.sdpei.edu.cn',
-      'pubfilestor.sdpei.edu.cn',
+      ...CampusConfig.ssoCookieDomains,
     };
 
     for (final domain in domains) {
@@ -628,19 +644,21 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
       .replaceAll('\n', '')
       .replaceAll('\r', '');
 
-  Future<void> _injectSessionToWebView() async {
+  Future<void> _injectSessionToWebView(String url) async {
+    if (!AppSecurity.isTrustedSdpeiOrigin(Uri.tryParse(url))) return;
     final statements = <String>[];
+    final cookieRoot = _escapeJs(CampusConfig.trustedDomain);
     if (_activeAppCtTicket.isNotEmpty) {
       final v = _escapeJs(_activeAppCtTicket);
       statements.add(
-        "document.cookie='APPCTTICKET=$v;domain=sdpei.edu.cn;path=/';"
+        "document.cookie='APPCTTICKET=$v;domain=$cookieRoot;path=/';"
         "document.cookie='APPCTTICKET=$v;path=/';",
       );
     }
     if (_activeCtTicket.isNotEmpty) {
       final v = _escapeJs(_activeCtTicket);
       statements.add(
-        "document.cookie='CTTICKET=$v;domain=sdpei.edu.cn;path=/';"
+        "document.cookie='CTTICKET=$v;domain=$cookieRoot;path=/';"
         "document.cookie='CTTICKET=$v;path=/';",
       );
     }
@@ -819,7 +837,7 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
             ),
           if (_showingCached && _cachedSnapshot != null)
             Material(
-              color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
+              color: theme.colorScheme.tertiaryContainer.withValues(alpha: 0.72),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
                 child: Row(
@@ -827,15 +845,16 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
                     Icon(
                       Icons.offline_pin_outlined,
                       size: 16,
-                      color: theme.colorScheme.onPrimaryContainer,
+                      color: theme.colorScheme.onTertiaryContainer,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         _statusBanner ??
-                            '当前展示离线缓存 · 更新于 ${_formatSavedAt(_cachedSnapshot!.savedAt)}',
+                            '离线快照 · 仅供无网应急参考 · 缓存于 ${_formatSavedAt(_cachedSnapshot!.savedAt)}',
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onPrimaryContainer,
+                          color: theme.colorScheme.onTertiaryContainer,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ),
@@ -892,6 +911,35 @@ class _StudentCardScreenState extends State<StudentCardScreen> {
                 ? Stack(
                     children: [
                       WebViewWidget(controller: _controller!),
+                      if (_showingCached && _cachedSnapshot != null)
+                        Positioned(
+                          right: 12,
+                          bottom: 12,
+                          child: IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.surface
+                                    .withValues(alpha: 0.78),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: theme.colorScheme.outlineVariant
+                                      .withValues(alpha: 0.7),
+                                ),
+                              ),
+                              child: Text(
+                                '离线快照 · ${_formatSavedAt(_cachedSnapshot!.savedAt)}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_isPreparing || _isLoading)
                         const Center(child: CircularProgressIndicator()),
                     ],

@@ -29,6 +29,12 @@ class OfflineCacheKeys {
   static bool hasOfflineCache(SharedPreferences prefs, String username) {
     if (username.isEmpty) return false;
 
+    if (prefs.containsKey(gradesTime(username)) ||
+        prefs.containsKey(progressTime(username)) ||
+        prefs.containsKey(scheduleTime(username))) {
+      return true;
+    }
+
     final fixedKeys = <String>[
       grades(username),
       schedule(username),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:JWHelper/app/cache/json_file_cache_store.dart';
 import 'package:JWHelper/app/cache/offline_cache_keys.dart';
 import 'package:JWHelper/app/usecases/cache_refresh_policy.dart';
 import 'package:JWHelper/core/errors/exceptions.dart';
@@ -32,7 +33,10 @@ class GradesLoaderUsecase {
     return _readFreshCache(prefs, username);
   }
 
-  static List<Grade>? _readFreshCache(SharedPreferences prefs, String username) {
+  static Future<List<Grade>?> _readFreshCache(
+    SharedPreferences prefs,
+    String username,
+  ) async {
     final int? lastTime = prefs.getInt(_cacheTimeKey(username));
     if (lastTime == null) return null;
     final lastFetchTime = DateTime.fromMillisecondsSinceEpoch(lastTime);
@@ -48,7 +52,7 @@ class GradesLoaderUsecase {
     final prefs = await SharedPreferences.getInstance();
 
     if (CacheRefreshPolicy.shouldReadDiskCache(forceRefresh)) {
-      final cached = _readFreshCache(prefs, username);
+      final cached = await _readFreshCache(prefs, username);
       if (cached != null) {
         return GradesLoadResult(
             grades: cached, loaded: true, evaluationRequired: false);
@@ -59,7 +63,7 @@ class GradesLoaderUsecase {
       final grades = await service.getAllGrades();
       if (grades.isEmpty &&
           CacheRefreshPolicy.shouldFallbackOnEmpty(forceRefresh)) {
-        final cached = _loadCachedGrades(prefs, username);
+        final cached = await _loadCachedGrades(prefs, username);
         if (cached != null) {
           return GradesLoadResult(
               grades: cached, loaded: true, evaluationRequired: false);
@@ -71,7 +75,7 @@ class GradesLoaderUsecase {
     } catch (e) {
       if (e is EvaluationRequiredException ||
           (e is DioException && e.error is EvaluationRequiredException)) {
-        final cached = _loadCachedGrades(prefs, username);
+        final cached = await _loadCachedGrades(prefs, username);
         if (cached != null) {
           return GradesLoadResult(
               grades: cached, loaded: true, evaluationRequired: true);
@@ -82,7 +86,7 @@ class GradesLoaderUsecase {
 
       debugPrint('Error loading grades: $e');
       try {
-        final cached = _loadCachedGrades(prefs, username);
+        final cached = await _loadCachedGrades(prefs, username);
         if (cached != null) {
           return GradesLoadResult(
               grades: cached, loaded: true, evaluationRequired: false);
@@ -104,7 +108,8 @@ class GradesLoaderUsecase {
       final store = prefs ?? await SharedPreferences.getInstance();
       final String encoded = jsonEncode(grades.map((g) => g.toJson()).toList());
       await Future.wait([
-        store.setString(_cacheKey(username), encoded),
+        JsonFileCacheStore.instance
+            .writeString(_cacheKey(username), encoded, prefs: store),
         store.setInt(
             _cacheTimeKey(username), DateTime.now().millisecondsSinceEpoch),
       ]);
@@ -113,9 +118,12 @@ class GradesLoaderUsecase {
     }
   }
 
-  static List<Grade>? _loadCachedGrades(
-      SharedPreferences prefs, String username) {
-    final String? cachedData = prefs.getString(_cacheKey(username));
+  static Future<List<Grade>?> _loadCachedGrades(
+    SharedPreferences prefs,
+    String username,
+  ) async {
+    final String? cachedData = await JsonFileCacheStore.instance
+        .readString(_cacheKey(username), prefs: prefs);
     if (cachedData == null || cachedData.isEmpty) {
       return null;
     }

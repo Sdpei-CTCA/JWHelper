@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:JWHelper/app/cache/json_file_cache_store.dart';
 import 'package:JWHelper/app/cache/offline_cache_keys.dart';
 import 'package:JWHelper/app/usecases/cache_refresh_policy.dart';
 import 'package:JWHelper/features/progress/data/progress_service.dart';
@@ -33,10 +34,10 @@ class ProgressLoaderUsecase {
     return _readFreshCache(prefs, username);
   }
 
-  static (List<ProgressGroup>, List<ProgressInfo>)? _readFreshCache(
+  static Future<(List<ProgressGroup>, List<ProgressInfo>)?> _readFreshCache(
     SharedPreferences prefs,
     String username,
-  ) {
+  ) async {
     final int? lastTime = prefs.getInt(cacheTimeKey(username));
     if (lastTime == null) return null;
     final lastFetchTime = DateTime.fromMillisecondsSinceEpoch(lastTime);
@@ -52,7 +53,7 @@ class ProgressLoaderUsecase {
     final prefs = await SharedPreferences.getInstance();
 
     if (CacheRefreshPolicy.shouldReadDiskCache(forceRefresh)) {
-      final cached = _readFreshCache(prefs, username);
+      final cached = await _readFreshCache(prefs, username);
       if (cached != null) {
         return ProgressLoadResult(
             groups: cached.$1, info: cached.$2, loaded: true);
@@ -67,7 +68,7 @@ class ProgressLoaderUsecase {
       if (groups.isEmpty &&
           info.isEmpty &&
           CacheRefreshPolicy.shouldFallbackOnEmpty(forceRefresh)) {
-        final cached = _loadCachedProgress(prefs, username);
+        final cached = await _loadCachedProgress(prefs, username);
         if (cached != null) {
           return ProgressLoadResult(
               groups: cached.$1, info: cached.$2, loaded: true);
@@ -84,7 +85,7 @@ class ProgressLoaderUsecase {
     } catch (e) {
       debugPrint('Error loading progress: $e');
       try {
-        final cached = _loadCachedProgress(prefs, username);
+        final cached = await _loadCachedProgress(prefs, username);
         if (cached != null) {
           return ProgressLoadResult(
               groups: cached.$1, info: cached.$2, loaded: true);
@@ -111,7 +112,8 @@ class ProgressLoaderUsecase {
       };
       final String encoded = jsonEncode(data);
       await Future.wait([
-        store.setString(cacheKey(username), encoded),
+        JsonFileCacheStore.instance
+            .writeString(cacheKey(username), encoded, prefs: store),
         store.setInt(
             cacheTimeKey(username), DateTime.now().millisecondsSinceEpoch),
       ]);
@@ -120,11 +122,12 @@ class ProgressLoaderUsecase {
     }
   }
 
-  static (List<ProgressGroup>, List<ProgressInfo>)? _loadCachedProgress(
+  static Future<(List<ProgressGroup>, List<ProgressInfo>)?> _loadCachedProgress(
     SharedPreferences prefs,
     String username,
-  ) {
-    final String? cachedData = prefs.getString(cacheKey(username));
+  ) async {
+    final String? cachedData = await JsonFileCacheStore.instance
+        .readString(cacheKey(username), prefs: prefs);
     if (cachedData == null || cachedData.isEmpty) {
       return null;
     }

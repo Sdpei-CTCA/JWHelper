@@ -34,9 +34,10 @@ extension ScheduleDataMixin on DataProvider {
     required List<ScheduleItem> schedule,
     required String? startDay,
     required bool loaded,
+    bool alreadyMerged = false,
   }) {
     _clearKeptStaleCacheFlag();
-    _setSchedule(schedule);
+    _setSchedule(schedule, alreadyMerged: alreadyMerged);
     if (ScheduleTermState.isTermUnavailable(
       schedule: schedule,
       startDay: startDay,
@@ -111,6 +112,7 @@ extension ScheduleDataMixin on DataProvider {
         schedule: result.schedule,
         startDay: result.startDay,
         loaded: result.loaded,
+        alreadyMerged: true,
       );
       notifyStateChanged();
       // 仅更新本地桌面小组件，避免在登录态建立前于考试周触发网络拉取考试列表。

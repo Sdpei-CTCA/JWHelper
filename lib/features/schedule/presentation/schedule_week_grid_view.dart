@@ -117,7 +117,13 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
     if (!_initialized) {
       final currentWeek = context.read<DataProvider>().currentWeek;
       final initialWeek = currentWeek > 0 ? currentWeek : 1;
-      widget.selectedWeekNotifier.value = initialWeek;
+      if (widget.selectedWeekNotifier.value != initialWeek) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.selectedWeekNotifier.value != initialWeek) {
+            widget.selectedWeekNotifier.value = initialWeek;
+          }
+        });
+      }
       _pageController = PageController(initialPage: initialWeek - 1);
       widget.selectedWeekNotifier.addListener(_onWeekChanged);
       _initialized = true;
@@ -278,10 +284,18 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
             children: [
               Text(
                 primary.name,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.bold,
                   color: textColor,
+                  shadows: cardOpacity < 0.72
+                      ? const [
+                          Shadow(
+                            color: Color(0x99000000),
+                            blurRadius: 2.5,
+                          ),
+                        ]
+                      : null,
                 ),
                 maxLines: ((primary.endUnit - primary.startUnit + 1) * 2).toInt(),
                 overflow: TextOverflow.ellipsis,
@@ -289,7 +303,18 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
               const SizedBox(height: 2),
               Text(
                 '@${primary.classroom}',
-                style: const TextStyle(fontSize: 9, color: textColor),
+                style: TextStyle(
+                  fontSize: 9,
+                  color: textColor,
+                  shadows: cardOpacity < 0.72
+                      ? const [
+                          Shadow(
+                            color: Color(0x99000000),
+                            blurRadius: 2.5,
+                          ),
+                        ]
+                      : null,
+                ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -380,13 +405,21 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
         ({
           bool hasWallpaper,
           double opacity,
-          Color primaryColor,
+          double appBarOpacity,
+          double navBarOpacity,
+          double topLuminance,
+          double bodyLuminance,
+          double bottomLuminance,
           double gridCardOpacity,
         })>(
       (w) => (
         hasWallpaper: w.wallpaperPath != null,
         opacity: w.opacity,
-        primaryColor: w.primaryColor,
+        appBarOpacity: w.appBarOpacity,
+        navBarOpacity: w.navBarOpacity,
+        topLuminance: w.topLuminance,
+        bodyLuminance: w.bodyLuminance,
+        bottomLuminance: w.bottomLuminance,
         gridCardOpacity: w.gridCardOpacity,
       ),
     );
@@ -394,33 +427,26 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
     final schedule = dataState.schedule;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final adaptive = WallpaperAdaptivePalette.resolve(
+      hasWallpaper: wpState.hasWallpaper,
+      wallpaperTopLuma: wpState.topLuminance,
+      wallpaperBodyLuma: wpState.bodyLuminance,
+      wallpaperBottomLuma: wpState.bottomLuminance,
+      wallpaperFadeOpacity: wpState.opacity,
+      appBarOpacity: wpState.appBarOpacity,
+      navBarOpacity: wpState.navBarOpacity,
+      scaffoldBgColor: theme.scaffoldBackgroundColor,
+      barBgColor: theme.appBarTheme.backgroundColor ?? theme.colorScheme.surface,
+      primaryColor: theme.colorScheme.primary,
+      isDarkTheme: isDark,
+    );
+    final effectiveIsDark = adaptive.isBodyDark;
+    final textShadows = adaptive.bodyTextShadows;
+    final accentColor = adaptive.bodyAccentColor;
 
-    final bool effectiveIsDark;
-    if (wpState.hasWallpaper) {
-      final overlayLuminance = theme.scaffoldBackgroundColor.computeLuminance();
-      final wallpaperLuminance = wpState.primaryColor.computeLuminance();
-      final effectiveLuminance =
-          wallpaperLuminance * (1 - wpState.opacity) +
-              overlayLuminance * wpState.opacity;
-      effectiveIsDark = effectiveLuminance < 0.5;
-    } else {
-      effectiveIsDark = isDark;
-    }
-
-    Color primaryTextColor({double lightAlpha = 1.0, double darkAlpha = 1.0}) =>
-        effectiveIsDark
-            ? Colors.white.withValues(alpha: darkAlpha)
-            : Colors.black.withValues(alpha: lightAlpha);
-    Color secondaryTextColor(
-            {double lightAlpha = 0.85, double darkAlpha = 0.7}) =>
-        effectiveIsDark
-            ? Colors.white.withValues(alpha: darkAlpha)
-            : Colors.black.withValues(alpha: lightAlpha);
-    Color tertiaryTextColor(
-            {double lightAlpha = 0.55, double darkAlpha = 0.5}) =>
-        effectiveIsDark
-            ? Colors.white.withValues(alpha: darkAlpha)
-            : Colors.black.withValues(alpha: lightAlpha);
+    Color primaryTextColor() => adaptive.bodyPrimaryTextColor;
+    Color secondaryTextColor() => adaptive.bodySecondaryTextColor;
+    Color tertiaryTextColor() => adaptive.bodyTertiaryTextColor;
 
     final maxPeriod = _maxPeriodFor(schedule);
     final screenWidth = MediaQuery.sizeOf(context).width;
@@ -430,8 +456,7 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
     const double cellHeight = 60.0;
     final startDay =
         dataState.startDay != null ? DateTime.tryParse(dataState.startDay!) : null;
-    final gridLineColor =
-        effectiveIsDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05);
+    final gridLineColor = adaptive.gridLineColor;
 
     return Column(
       children: [
@@ -469,8 +494,9 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                             ),
                             decoration: BoxDecoration(
                               color: isToday
-                                  ? theme.colorScheme.primary
-                                      .withValues(alpha: 0.12)
+                                  ? accentColor.withValues(
+                                      alpha: effectiveIsDark ? 0.24 : 0.14,
+                                    )
                                   : Colors.transparent,
                               borderRadius: BorderRadius.circular(10),
                             ),
@@ -484,9 +510,10 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                                         ? FontWeight.bold
                                         : FontWeight.normal,
                                     color: isToday
-                                        ? theme.colorScheme.primary
+                                        ? accentColor
                                         : primaryTextColor(),
                                     fontSize: 13,
+                                    shadows: textShadows,
                                   ),
                                 ),
                                 if (dateStr.isNotEmpty)
@@ -495,9 +522,9 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                                     style: TextStyle(
                                       fontSize: 10,
                                       color: isToday
-                                          ? theme.colorScheme.primary
-                                              .withValues(alpha: 0.85)
+                                          ? accentColor.withValues(alpha: 0.92)
                                           : tertiaryTextColor(),
+                                      shadows: textShadows,
                                     ),
                                   ),
                               ],
@@ -567,12 +594,12 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                             ),
                             decoration: isCurrentPeriod
                                 ? BoxDecoration(
-                                    color: theme.colorScheme.primary.withValues(
-                                      alpha: effectiveIsDark ? 0.24 : 0.14,
+                                    color: accentColor.withValues(
+                                      alpha: effectiveIsDark ? 0.26 : 0.16,
                                     ),
                                     borderRadius: BorderRadius.circular(8),
                                     border: Border.all(
-                                      color: theme.colorScheme.primary,
+                                      color: accentColor,
                                       width: 1.5,
                                     ),
                                   )
@@ -586,8 +613,9 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                                     fontSize: 13,
                                     fontWeight: FontWeight.bold,
                                     color: isCurrentPeriod
-                                        ? theme.colorScheme.primary
+                                        ? accentColor
                                         : secondaryTextColor(),
+                                    shadows: textShadows,
                                   ),
                                 ),
                                 Text(
@@ -602,8 +630,9 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                                         ? FontWeight.w600
                                         : FontWeight.normal,
                                     color: isCurrentPeriod
-                                        ? theme.colorScheme.primary
+                                        ? accentColor
                                         : tertiaryTextColor(),
+                                    shadows: textShadows,
                                     height: 1.1,
                                   ),
                                 ),
@@ -687,10 +716,7 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                                             );
                                           }
                                           return DashedAddCell(
-                                            color: tertiaryTextColor(
-                                              lightAlpha: 0.5,
-                                              darkAlpha: 0.5,
-                                            ),
+                                            color: tertiaryTextColor(),
                                             radius: 4,
                                             iconSize: 16,
                                             highlighted:
@@ -747,18 +773,15 @@ class _WeekScheduleGridViewState extends State<_WeekScheduleGridView> {
                                   top: (primary.startUnit - 1) * cellHeight,
                                   width: dayCellWidth,
                                   height: cellBoxHeight,
-                                  child: AppPressable(
-                                    pressedScale: 0.95,
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(4),
-                                      onLongPress: widget.onEnterEditMode,
-                                      onTap: () => _handleGridCellTap(
-                                        context: context,
-                                        group: group,
-                                        primary: primary,
-                                      ),
-                                      child: courseBox,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(4),
+                                    onLongPress: widget.onEnterEditMode,
+                                    onTap: () => _handleGridCellTap(
+                                      context: context,
+                                      group: group,
+                                      primary: primary,
                                     ),
+                                    child: courseBox,
                                   ),
                                 );
                               }

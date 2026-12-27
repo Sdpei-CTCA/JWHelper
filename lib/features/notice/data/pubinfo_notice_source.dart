@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:JWHelper/core/constants/campus_config.dart';
 import 'package:JWHelper/core/constants/config.dart';
 import 'package:JWHelper/features/notice/data/notice_parser.dart';
 import 'package:JWHelper/features/notice/data/notice_source.dart';
@@ -25,8 +26,8 @@ import 'package:JWHelper/features/notice/domain/notice_item.dart';
 class PubinfoNoticeSource implements NoticeSource {
   PubinfoNoticeSource({Dio? dio}) : _dio = dio ?? _buildDio();
 
-  static const String origin = 'https://pubinfo.sdpei.edu.cn';
-  static final Uri _originUri = Uri.parse(origin);
+  static String get origin => CampusConfig.pubinfoBaseUrl;
+  static Uri get _originUri => Uri.parse(origin);
 
   /// 一次取多少条。站点总数约百条量级，50 条足够覆盖最近几个月。
   static const int pageSize = 50;
@@ -351,7 +352,7 @@ class PubinfoNoticeSource implements NoticeSource {
 
   bool _isSsoRedirect(String location) {
     final lower = location.toLowerCase();
-    return lower.contains('sso.sdpei.edu.cn') ||
+    return CampusConfig.containsSsoHost(lower) ||
         lower.contains('code=0x0100') ||
         lower.contains('locationurl=');
   }
@@ -360,7 +361,7 @@ class PubinfoNoticeSource implements NoticeSource {
   bool _looksLikeLoginPage(String body) {
     if (body.isEmpty || body.length > 20000) return false;
     final lower = body.toLowerCase();
-    return lower.contains('sso.sdpei.edu.cn') ||
+    return CampusConfig.containsSsoHost(lower) ||
         (lower.contains('<div id="app"') && lower.contains('sso'));
   }
 

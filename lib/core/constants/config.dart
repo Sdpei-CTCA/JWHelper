@@ -1,14 +1,16 @@
+import 'package:JWHelper/core/constants/campus_config.dart';
+
 class Config {
-  static const String baseUrl = "https://jw.sdpei.edu.cn";
-  static const String loginUrl = "$baseUrl/LoginHandler.ashx";
-  static const String mainUrl = "$baseUrl/Navigation/main.aspx";
-  static const String menuHandlerUrl = "$baseUrl/IndexMenuHandler.ashx";
-  static const String gradesUrl = "$baseUrl/Student/MyMark.aspx";
-  static const String timetableAPI = "$baseUrl/Teacher/TimeTableHandler.ashx";
-  static const String progressUrl = "$baseUrl/Student/MyProgramProgress.aspx";
-  static const String evaluationUrl =
+  static String get baseUrl => CampusConfig.jwBaseUrl;
+  static String get loginUrl => "$baseUrl/LoginHandler.ashx";
+  static String get mainUrl => "$baseUrl/Navigation/main.aspx";
+  static String get menuHandlerUrl => "$baseUrl/IndexMenuHandler.ashx";
+  static String get gradesUrl => "$baseUrl/Student/MyMark.aspx";
+  static String get timetableAPI => "$baseUrl/Teacher/TimeTableHandler.ashx";
+  static String get progressUrl => "$baseUrl/Student/MyProgramProgress.aspx";
+  static String get evaluationUrl =>
       "$baseUrl/Student/TeachingEvaluation/TeachingEvaluation.aspx";
-  static const String evaluationHandler =
+  static String get evaluationHandler =>
       "$baseUrl/Student/TeachingEvaluation/EvaluationAnswerHandler.ashx";
 
   static const String userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "

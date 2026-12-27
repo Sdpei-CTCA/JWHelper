@@ -3,9 +3,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 
-/// 从壁纸提取的完整主题色板（完整复刻 AndroidX Palette / `palette_generator` 算法）。
+/// 从壁纸提取的完整主题色板（完整复刻 AndroidX Palette / `palette_generator` 算法），
+/// 并附带顶/中/底三段感知亮度供标题栏、课表区与底栏独立自适应文字颜色。
 class ExtractedPalette {
   final Color? vibrant;
   final Color? lightVibrant;
@@ -14,6 +16,10 @@ class ExtractedPalette {
   final Color? muted;
   final Color? lightMuted;
   final Color? darkMuted;
+  final double? topLuminance;
+  final double? bodyLuminance;
+  final double? bottomLuminance;
+  final double? overallLuminance;
 
   const ExtractedPalette({
     this.vibrant,
@@ -23,7 +29,19 @@ class ExtractedPalette {
     this.muted,
     this.lightMuted,
     this.darkMuted,
+    this.topLuminance,
+    this.bodyLuminance,
+    this.bottomLuminance,
+    this.overallLuminance,
   });
+}
+
+ExtractedPalette _extractPaletteFromRgbaTask((Uint8List, int, int) args) {
+  return ImagePaletteExtractor.extractFromRgba(
+    args.$1,
+    width: args.$2,
+    height: args.$3,
+  );
 }
 
 /// 基于经典中位切分（Median-Cut / ColorCutQuantizer）+ 互斥 Target 评分的纯 Dart 取色器。
@@ -62,28 +80,79 @@ class ImagePaletteExtractor {
         format: ui.ImageByteFormat.rawRgba,
       );
       if (byteData == null) return const ExtractedPalette();
-      return extractFromRgba(byteData.buffer.asUint8List());
+      final rgba = byteData.buffer.asUint8List();
+      final w = image.width;
+      final h = image.height;
+      return await compute(_extractPaletteFromRgbaTask, (rgba, w, h));
     } finally {
       image?.dispose();
       codec?.dispose();
     }
   }
 
-  /// 对 RGBA8888 像素缓冲执行 Median-Cut 量化与互斥目标取色（纯 Dart，可直接单元测试）。
-  static ExtractedPalette extractFromRgba(Uint8List rgba) {
+  /// 对 RGBA8888 像素缓冲执行 Median-Cut 量化与互斥目标取色（纯 Dart，可直接单元测试），
+  /// 并在同一趟像素扫描中统计顶栏（上 18%）、主体（中 64%）与底栏（下 18%）的感知亮度。
+  static ExtractedPalette extractFromRgba(
+    Uint8List rgba, {
+    int? width,
+    int? height,
+  }) {
     final len = rgba.length;
     if (len < 4) return const ExtractedPalette();
 
-    // 1. 构建 15-bit (5-5-5) RGB 直方图。
+    final hasDims =
+        width != null && height != null && width > 0 && height > 0;
+    final topEndRow = hasDims ? math.max(1, (height * 0.18).round()) : 0;
+    final bottomStartRow =
+        hasDims ? math.min(height - 1, (height * 0.82).round()) : 0;
+
+    // 1. 构建 15-bit (5-5-5) RGB 直方图并同步统计分区 Rec.709 感知亮度。
     final histogram = Int32List(1 << 15);
     var hasOpaquePixel = false;
-    for (var i = 0; i + 3 < len; i += 4) {
+    var topLumaSum = 0.0;
+    var topCount = 0;
+    var bodyLumaSum = 0.0;
+    var bodyCount = 0;
+    var bottomLumaSum = 0.0;
+    var bottomCount = 0;
+    var allLumaSum = 0.0;
+    var allCount = 0;
+
+    final pixelCount = len ~/ 4;
+    for (var p = 0; p < pixelCount; p++) {
+      final i = p * 4;
       if (rgba[i + 3] < 128) continue;
       hasOpaquePixel = true;
-      final q = _quantizeFromRgb(rgba[i], rgba[i + 1], rgba[i + 2]);
+      final r = rgba[i];
+      final g = rgba[i + 1];
+      final b = rgba[i + 2];
+      final q = _quantizeFromRgb(r, g, b);
       histogram[q]++;
+
+      final luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+      allLumaSum += luma;
+      allCount++;
+      if (hasDims) {
+        final row = p ~/ width;
+        if (row < topEndRow) {
+          topLumaSum += luma;
+          topCount++;
+        } else if (row >= bottomStartRow) {
+          bottomLumaSum += luma;
+          bottomCount++;
+        } else {
+          bodyLumaSum += luma;
+          bodyCount++;
+        }
+      }
     }
     if (!hasOpaquePixel) return const ExtractedPalette();
+
+    final overallLuma = allCount > 0 ? allLumaSum / allCount : 0.5;
+    final topLuma = topCount > 0 ? topLumaSum / topCount : overallLuma;
+    final bodyLuma = bodyCount > 0 ? bodyLumaSum / bodyCount : overallLuma;
+    final bottomLuma =
+        bottomCount > 0 ? bottomLumaSum / bottomCount : overallLuma;
 
     // 2. 收集全部有效色值（先过滤极黑/极白/偏红噪点；若全图都被过滤则回退不过滤）。
     final allColors = <int>[];
@@ -180,6 +249,10 @@ class ImagePaletteExtractor {
       muted: muted,
       lightMuted: lightMuted,
       darkMuted: darkMuted,
+      topLuminance: topLuma,
+      bodyLuminance: bodyLuma,
+      bottomLuminance: bottomLuma,
+      overallLuminance: overallLuma,
     );
   }
 

@@ -1,13 +1,18 @@
 package edu.sdpei.JWSystem
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
@@ -15,8 +20,15 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private const val REQUEST_DEVICE_CREDENTIAL = 9201
+    }
+
+    private var pendingCredentialResult: MethodChannel.Result? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(
@@ -30,6 +42,186 @@ class MainActivity : FlutterActivity() {
                 "openNotificationSettings" -> result.success(openNotificationSettings())
                 "openExactAlarmSettings" -> result.success(openExactAlarmSettings())
                 else -> result.notImplemented()
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "edu.sdpei.JWSystem/biometric_auth",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "checkAvailability" -> result.success(checkBiometricAvailability())
+                "authenticate" -> {
+                    val reason = (call.argument<String>("reason") ?: "请验证您的身份").trim()
+                    authenticateWithBiometrics(reason, result)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun checkBiometricAvailability(): Map<String, Any> {
+        val pm = packageManager
+        val hasHardwareBio =
+            pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    pm.hasSystemFeature(PackageManager.FEATURE_FACE)) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    pm.hasSystemFeature(PackageManager.FEATURE_IRIS))
+
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val hasDeviceCredential = keyguardManager?.isDeviceSecure == true
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bm = getSystemService(BiometricManager::class.java)
+            val bioAllowed = bm?.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK,
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+            val anyAllowed = bm?.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+            val label = when {
+                bioAllowed -> "指纹 / 人脸"
+                anyAllowed || hasDeviceCredential -> "锁屏密码"
+                else -> "不可用"
+            }
+            return mapOf(
+                "available" to (anyAllowed || hasDeviceCredential),
+                "hasBiometric" to bioAllowed,
+                "label" to label,
+            )
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val available = hasHardwareBio || hasDeviceCredential
+            val label = when {
+                hasHardwareBio -> "指纹 / 人脸"
+                hasDeviceCredential -> "锁屏密码"
+                else -> "不可用"
+            }
+            return mapOf(
+                "available" to available,
+                "hasBiometric" to hasHardwareBio,
+                "label" to label,
+            )
+        }
+
+        return mapOf(
+            "available" to hasDeviceCredential,
+            "hasBiometric" to false,
+            "label" to if (hasDeviceCredential) "锁屏密码" else "不可用",
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun authenticateWithBiometrics(reason: String, result: MethodChannel.Result) {
+        val responded = AtomicBoolean(false)
+        fun reply(success: Boolean, cancelled: Boolean = false, message: String = "") {
+            if (responded.compareAndSet(false, true)) {
+                runOnUiThread {
+                    result.success(
+                        mapOf(
+                            "success" to success,
+                            "cancelled" to cancelled,
+                            "message" to message,
+                        ),
+                    )
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val builder = BiometricPrompt.Builder(this)
+                    .setTitle("身份验证")
+                    .setDescription(reason.ifEmpty { "请验证您的身份以继续" })
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    builder.setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                            BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                    builder.setDeviceCredentialAllowed(true)
+                } else {
+                    builder.setNegativeButton("取消", mainExecutor) { _, _ ->
+                        reply(success = false, cancelled = true, message = "已取消验证")
+                    }
+                }
+
+                val cancellationSignal = CancellationSignal()
+                builder.build().authenticate(
+                    cancellationSignal,
+                    mainExecutor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            authResult: BiometricPrompt.AuthenticationResult?,
+                        ) {
+                            reply(success = true)
+                        }
+
+                        override fun onAuthenticationError(
+                            errorCode: Int,
+                            errString: CharSequence?,
+                        ) {
+                            val isCancelled = errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ||
+                                errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                            reply(
+                                success = false,
+                                cancelled = isCancelled,
+                                message = errString?.toString() ?: "验证未完成",
+                            )
+                        }
+
+                        override fun onAuthenticationFailed() {
+                            // 单次识别失败由系统弹窗提示重试，不立即结束会话。
+                        }
+                    },
+                )
+                return
+            } catch (e: Exception) {
+                reply(success = false, message = e.message ?: "无法调起身份验证")
+                return
+            }
+        }
+
+        // Android 8.1 及以下回退到系统锁屏凭据确认页
+        try {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            val intent = km?.createConfirmDeviceCredentialIntent("身份验证", reason)
+            if (intent == null) {
+                reply(success = false, message = "当前设备未启用锁屏密码")
+                return
+            }
+            pendingCredentialResult?.success(
+                mapOf("success" to false, "cancelled" to true, "message" to "验证已被新请求替代"),
+            )
+            pendingCredentialResult = result
+            startActivityForResult(intent, REQUEST_DEVICE_CREDENTIAL)
+        } catch (e: Exception) {
+            pendingCredentialResult = null
+            reply(success = false, message = e.message ?: "无法调起身份验证")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_DEVICE_CREDENTIAL) {
+            val pending = pendingCredentialResult
+            pendingCredentialResult = null
+            if (pending != null) {
+                val ok = resultCode == Activity.RESULT_OK
+                pending.success(
+                    mapOf(
+                        "success" to ok,
+                        "cancelled" to !ok,
+                        "message" to if (ok) "" else "已取消验证",
+                    ),
+                )
             }
         }
     }

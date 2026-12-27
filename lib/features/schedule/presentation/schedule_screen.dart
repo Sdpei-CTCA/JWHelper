@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:JWHelper/app/state/data_provider.dart';
 import 'package:JWHelper/core/constants/period_time_table.dart';
+import 'package:JWHelper/core/security/smart_sdpei_biometric_guard.dart';
 import 'package:JWHelper/features/auth/presentation/auth_provider.dart';
+import 'package:JWHelper/features/library/presentation/library_screen.dart';
 import 'package:JWHelper/features/schedule/data/schedule_conflict_store.dart';
 import 'package:JWHelper/features/schedule/domain/schedule_conflict.dart';
 import 'package:JWHelper/features/schedule/domain/schedule_editor.dart';
@@ -18,6 +20,7 @@ import 'package:JWHelper/features/schedule/presentation/widgets/schedule_wallpap
 import 'package:JWHelper/features/student_card/presentation/student_card_screen.dart';
 import 'package:JWHelper/shared/motion/app_motion.dart';
 import 'package:JWHelper/shared/theme/liquid_glass.dart';
+import 'package:JWHelper/shared/theme/wallpaper_adaptive_style.dart';
 import 'package:JWHelper/shared/theme/wallpaper_provider.dart';
 
 part 'schedule_day_view.dart';
@@ -369,10 +372,17 @@ class _ScheduleScreenState extends State<ScheduleScreen>
   final ValueNotifier<DateTime> _nowNotifier =
       ValueNotifier<DateTime>(DateTime.now());
   Timer? _clockTimer;
+  late bool _gridMounted;
+  late bool _listMounted;
+  late bool _lastIsGrid;
+  bool _hasToggledViewMode = false;
 
   @override
   void initState() {
     super.initState();
+    _lastIsGrid = widget.isGridViewNotifier.value;
+    _gridMounted = _lastIsGrid;
+    _listMounted = !_lastIsGrid;
     WidgetsBinding.instance.addObserver(this);
     _startClockTimer();
     _loadConflictSelections();
@@ -468,7 +478,29 @@ class _ScheduleScreenState extends State<ScheduleScreen>
           icon: Icons.badge_outlined,
           label: '数字学生证',
           sfSymbol: 'person.text.rectangle',
-          onTap: () => StudentCardScreen.open(context),
+          onTap: () async {
+            final guard = SmartSdpeiBiometricGuard.maybeOf(context);
+            if (guard != null &&
+                !await guard.verifyAccess(resourceName: '数字学生证')) {
+              return;
+            }
+            if (!context.mounted) return;
+            await StudentCardScreen.open(context);
+          },
+        ),
+        ScheduleMoreAction(
+          icon: Icons.local_library_outlined,
+          label: '图书馆',
+          sfSymbol: 'books.vertical',
+          onTap: () async {
+            final guard = SmartSdpeiBiometricGuard.maybeOf(context);
+            if (guard != null &&
+                !await guard.verifyAccess(resourceName: '图书馆')) {
+              return;
+            }
+            if (!context.mounted) return;
+            await LibraryScreen.open(context);
+          },
         ),
       ],
     );
@@ -585,6 +617,28 @@ class _ScheduleScreenState extends State<ScheduleScreen>
           );
         }
 
+        final gridChild = RepaintBoundary(
+          child: _WeekScheduleGridView(
+            key: const ValueKey('grid'),
+            selectedWeekNotifier: widget.selectedWeekNotifier,
+            nowNotifier: _nowNotifier,
+            primarySelections: _primarySelections,
+            onPrimaryChanged: _updatePrimarySelection,
+            isEditing: isEditing,
+            onEnterEditMode: _enterEditMode,
+          ),
+        );
+        final listChild = RepaintBoundary(
+          child: _ScheduleListTabView(
+            key: const ValueKey('list'),
+            nowNotifier: _nowNotifier,
+            primarySelections: _primarySelections,
+            onPrimaryChanged: _updatePrimarySelection,
+            isEditing: isEditing,
+            onEnterEditMode: _enterEditMode,
+          ),
+        );
+
         return withTopBarInset(
           Column(
             children: [
@@ -623,39 +677,37 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                     ValueListenableBuilder<bool>(
                       valueListenable: widget.isGridViewNotifier,
                       builder: (context, isGrid, _) {
-                        return AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 260),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, animation) {
-                            return ScaleTransition(
-                              scale: Tween<double>(begin: 0.94, end: 1.0)
-                                  .animate(animation),
-                              child: FadeTransition(
-                                opacity: animation,
-                                child: child,
+                        if (isGrid != _lastIsGrid) {
+                          _lastIsGrid = isGrid;
+                          _hasToggledViewMode = true;
+                        }
+                        // 懒挂载 + Offstage 保活：首次切换后视图常驻内存，后续切换零重建；
+                        // 仅用单层 GPU 合成淡入与轻微横向滑动，避免缩放失效光栅缓存及双树同时重绘。
+                        if (isGrid) {
+                          _gridMounted = true;
+                        } else {
+                          _listMounted = true;
+                        }
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (_gridMounted)
+                              AppTabPresence(
+                                active: isGrid,
+                                duration: const Duration(milliseconds: 210),
+                                slideOffset: const Offset(-0.024, 0),
+                                animateOnMount: _hasToggledViewMode,
+                                child: gridChild,
                               ),
-                            );
-                          },
-                          child: isGrid
-                              ? _WeekScheduleGridView(
-                                  key: const ValueKey('grid'),
-                                  selectedWeekNotifier:
-                                      widget.selectedWeekNotifier,
-                                  nowNotifier: _nowNotifier,
-                                  primarySelections: _primarySelections,
-                                  onPrimaryChanged: _updatePrimarySelection,
-                                  isEditing: isEditing,
-                                  onEnterEditMode: _enterEditMode,
-                                )
-                              : _ScheduleListTabView(
-                                  key: const ValueKey('list'),
-                                  nowNotifier: _nowNotifier,
-                                  primarySelections: _primarySelections,
-                                  onPrimaryChanged: _updatePrimarySelection,
-                                  isEditing: isEditing,
-                                  onEnterEditMode: _enterEditMode,
-                                ),
+                            if (_listMounted)
+                              AppTabPresence(
+                                active: !isGrid,
+                                duration: const Duration(milliseconds: 210),
+                                slideOffset: const Offset(0.024, 0),
+                                animateOnMount: _hasToggledViewMode,
+                                child: listChild,
+                              ),
+                          ],
                         );
                       },
                     ),
@@ -707,21 +759,56 @@ class _ScheduleListTabView extends StatelessWidget {
                   : null;
               final weekOffset = (info.currentWeek - 1) * 7;
 
-              final appBarOpacity = context.select<WallpaperProvider, double>(
-                (w) => w.appBarOpacity,
+              final wpTabStyle = context.select<
+                  WallpaperProvider,
+                  ({
+                    bool hasWallpaper,
+                    double opacity,
+                    double appBarOpacity,
+                    double topLuminance,
+                    double bodyLuminance,
+                    double bottomLuminance,
+                  })>(
+                (w) => (
+                  hasWallpaper: w.wallpaperPath != null,
+                  opacity: w.opacity,
+                  appBarOpacity: w.appBarOpacity,
+                  topLuminance: w.topLuminance,
+                  bodyLuminance: w.bodyLuminance,
+                  bottomLuminance: w.bottomLuminance,
+                ),
               );
               final baseBarColor = theme.appBarTheme.backgroundColor ??
                   theme.cardTheme.color ??
                   theme.colorScheme.surface;
+              final tabAdaptive = WallpaperAdaptivePalette.resolve(
+                hasWallpaper: wpTabStyle.hasWallpaper,
+                wallpaperTopLuma: wpTabStyle.topLuminance,
+                wallpaperBodyLuma: wpTabStyle.bodyLuminance,
+                wallpaperBottomLuma: wpTabStyle.bottomLuminance,
+                wallpaperFadeOpacity: wpTabStyle.opacity,
+                appBarOpacity: wpTabStyle.appBarOpacity,
+                navBarOpacity: 1.0,
+                scaffoldBgColor: theme.scaffoldBackgroundColor,
+                barBgColor: baseBarColor,
+                primaryColor: theme.colorScheme.primary,
+                isDarkTheme: theme.brightness == Brightness.dark,
+              );
 
               return Container(
-                color: baseBarColor.withValues(alpha: appBarOpacity),
+                color: baseBarColor.withValues(alpha: wpTabStyle.appBarOpacity),
                 child: TabBar(
                   isScrollable: false,
                   labelPadding: EdgeInsets.zero,
-                  labelColor: theme.colorScheme.primary,
-                  unselectedLabelColor: Colors.grey,
-                  indicatorColor: theme.colorScheme.primary,
+                  labelColor: tabAdaptive.useAppBarOutline
+                      ? tabAdaptive.appBarTitleColor
+                      : theme.colorScheme.primary,
+                  unselectedLabelColor: tabAdaptive.useAppBarOutline
+                      ? tabAdaptive.appBarSubtitleColor.withValues(alpha: 0.72)
+                      : Colors.grey,
+                  indicatorColor: tabAdaptive.useAppBarOutline
+                      ? tabAdaptive.appBarTitleColor
+                      : theme.colorScheme.primary,
                   tabs: List.generate(7, (index) {
                     String dateStr = '';
                     if (startDay != null) {
@@ -735,12 +822,32 @@ class _ScheduleListTabView extends StatelessWidget {
                         children: [
                           Text(
                             _kScheduleWeekDayTabs[index],
-                            style: const TextStyle(fontSize: 13),
+                            style: TextStyle(
+                              fontSize: 13,
+                              shadows: tabAdaptive.useAppBarOutline
+                                  ? [
+                                      Shadow(
+                                        color: tabAdaptive.appBarOutlineColor!,
+                                        blurRadius: 2.5,
+                                      ),
+                                    ]
+                                  : null,
+                            ),
                           ),
                           if (dateStr.isNotEmpty)
                             Text(
                               dateStr,
-                              style: const TextStyle(fontSize: 10),
+                              style: TextStyle(
+                                fontSize: 10,
+                                shadows: tabAdaptive.useAppBarOutline
+                                    ? [
+                                        Shadow(
+                                          color: tabAdaptive.appBarOutlineColor!,
+                                          blurRadius: 2,
+                                        ),
+                                      ]
+                                    : null,
+                              ),
                             ),
                         ],
                       ),

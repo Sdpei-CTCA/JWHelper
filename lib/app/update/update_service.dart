@@ -1,12 +1,16 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:JWHelper/app/update/release_notes_view.dart';
 import 'package:JWHelper/app/update/update_release_merger.dart';
+import 'package:JWHelper/core/security/sha256_digest.dart';
 
 class UpdateUiState {
   final bool checking;
@@ -14,6 +18,7 @@ class UpdateUiState {
   final String? latestVersion;
   final String? releaseNotes;
   final String? downloadUrl;
+  final String? sha256Url;
   final String? error;
   final double? progress;
   final String? message;
@@ -24,6 +29,7 @@ class UpdateUiState {
     this.latestVersion,
     this.releaseNotes,
     this.downloadUrl,
+    this.sha256Url,
     this.error,
     this.progress,
     this.message,
@@ -35,6 +41,7 @@ class UpdateUiState {
     String? latestVersion,
     String? releaseNotes,
     String? downloadUrl,
+    String? sha256Url,
     String? error,
     double? progress,
     String? message,
@@ -48,6 +55,7 @@ class UpdateUiState {
       latestVersion: latestVersion ?? this.latestVersion,
       releaseNotes: releaseNotes ?? this.releaseNotes,
       downloadUrl: downloadUrl ?? this.downloadUrl,
+      sha256Url: sha256Url ?? this.sha256Url,
       error: clearError ? null : (error ?? this.error),
       progress: clearProgress ? null : (progress ?? this.progress),
       message: clearMessage ? null : (message ?? this.message),
@@ -61,6 +69,7 @@ class UpdateCheckResult {
   final String currentVersion;
   final String releaseNotes;
   final String? downloadUrl;
+  final String? sha256Url;
 
   UpdateCheckResult({
     required this.hasUpdate,
@@ -68,6 +77,7 @@ class UpdateCheckResult {
     required this.currentVersion,
     required this.releaseNotes,
     this.downloadUrl,
+    this.sha256Url,
   });
 }
 
@@ -177,6 +187,7 @@ class UpdateService {
         latestVersion: result.latestVersion,
         releaseNotes: result.releaseNotes,
         downloadUrl: result.downloadUrl,
+        sha256Url: result.sha256Url,
         clearMessage: true,
         clearError: true,
       ));
@@ -213,6 +224,7 @@ class UpdateService {
       currentVersion: version,
       releaseNotes: resolved.releaseNotes,
       downloadUrl: accelerateGithubUrl(rawDownloadUrl),
+      sha256Url: resolved.sha256Url,
     );
   }
 
@@ -246,15 +258,48 @@ class UpdateService {
     if (version == null) return null;
 
     final assets = (data['assets'] as List<dynamic>?) ?? [];
-    final assetUrl = await _pickAssetUrl(assets);
+    final picked = await _pickAsset(assets);
     final releaseNotes = data['body'] as String? ?? '';
 
     return ParsedRelease(
       platform: ReleasePlatform.github,
       version: version,
       releaseNotes: releaseNotes,
-      downloadUrl: assetUrl,
+      downloadUrl: picked?.apkUrl,
+      sha256Url: picked?.sha256Url,
     );
+  }
+
+  static final RegExp _sha256HexRe = RegExp(r'\b([0-9a-fA-F]{64})\b');
+
+  /// 从 `.sha256` 校验文本中提取 64 位十六进制 SHA-256 摘要。
+  static String? parseSha256Text(String raw) {
+    final match = _sha256HexRe.firstMatch(raw);
+    return match?.group(1)?.toLowerCase();
+  }
+
+  Future<String?> _fetchExpectedSha256(String sha256Url) async {
+    final trimmed = sha256Url.trim();
+    if (trimmed.isEmpty) return null;
+    final candidates = <String>[
+      trimmed,
+      accelerateGithubUrl(trimmed, prefix: ghProxyPrefix),
+      accelerateGithubUrl(trimmed, prefix: ghProxyFallbackPrefix),
+    ];
+    final seen = <String>{};
+    for (final endpoint in candidates) {
+      if (!seen.add(endpoint)) continue;
+      try {
+        final response = await _dio.get<String>(
+          endpoint,
+          options: Options(responseType: ResponseType.plain),
+        );
+        if (response.statusCode != 200) continue;
+        final parsed = parseSha256Text(response.data ?? '');
+        if (parsed != null) return parsed;
+      } catch (_) {}
+    }
+    return null;
   }
 
   Future<void> downloadAndInstallApk({
@@ -262,14 +307,19 @@ class UpdateService {
     required String version,
     required Function(double) onProgress,
     required Function(String) onSaved,
+    String? sha256Url,
+    Directory? overrideSaveDir,
+    Future<bool> Function(String path)? openInstaller,
   }) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    if (overrideSaveDir == null &&
+        (kIsWeb || defaultTargetPlatform != TargetPlatform.android)) {
       throw Exception('仅支持在 Android 设备上下载 APK');
     }
 
-    final dir = await getTemporaryDirectory();
+    final dir = overrideSaveDir ?? await getTemporaryDirectory();
     final fileName = 'JWHelper-$version.apk';
-    final savePath = '${dir.path}/$fileName';
+    final savePath = '${dir.path}${Platform.pathSeparator}$fileName';
+    final apkFile = File(savePath);
 
     await _dio.download(
       url,
@@ -280,10 +330,22 @@ class UpdateService {
       },
     );
 
-    final opened = await launchUrl(
-      Uri.file(savePath),
-      mode: LaunchMode.externalApplication,
-    );
+    if (sha256Url != null && sha256Url.trim().isNotEmpty) {
+      final expectedHash = await _fetchExpectedSha256(sha256Url);
+      if (expectedHash == null) {
+        if (await apkFile.exists()) await apkFile.delete();
+        throw Exception('无法获取官方 SHA-256 校验值，已中止安装，请前往 GitHub 发布页下载');
+      }
+      final actualHash = await Sha256Digest.hashFile(apkFile);
+      if (actualHash.toLowerCase() != expectedHash.toLowerCase()) {
+        if (await apkFile.exists()) await apkFile.delete();
+        throw Exception('安装包 SHA-256 校验未通过，文件可能已损坏或被篡改，请前往 GitHub 官方发布页下载');
+      }
+    }
+
+    final opened = openInstaller != null
+        ? await openInstaller(savePath)
+        : (await OpenFilex.open(savePath)).type == ResultType.done;
 
     if (!opened) {
       onSaved(savePath);
@@ -313,16 +375,34 @@ class UpdateService {
     return abis;
   }
 
-  Future<String?> _pickAssetUrl(List<dynamic> assets) async {
+  Future<({String apkUrl, String? sha256Url})?> _pickAsset(
+    List<dynamic> assets,
+  ) async {
     if (assets.isEmpty) return null;
 
-    String? findForPattern(String pattern) {
+    String? findSha256ForApkName(String apkName) {
+      final targetName = '$apkName.sha256'.toLowerCase();
+      for (final asset in assets) {
+        if (asset is Map<String, dynamic>) {
+          final name = (asset['name'] as String? ?? '').toLowerCase();
+          if (name == targetName) {
+            return asset['browser_download_url'] as String?;
+          }
+        }
+      }
+      return null;
+    }
+
+    ({String apkUrl, String? sha256Url})? findForPattern(String pattern) {
       for (final asset in assets) {
         if (asset is Map<String, dynamic>) {
           final name = asset['name'] as String? ?? '';
           if (!_isApkAsset(name)) continue;
           if (name.toLowerCase().contains(pattern.toLowerCase())) {
-            return asset['browser_download_url'] as String?;
+            final url = asset['browser_download_url'] as String?;
+            if (url != null) {
+              return (apkUrl: url, sha256Url: findSha256ForApkName(name));
+            }
           }
         }
       }
@@ -332,14 +412,14 @@ class UpdateService {
     final supportedAbis = await _getSupportedAbis();
 
     for (final abi in supportedAbis) {
-      final url = findForPattern(abi);
-      if (url != null) return url;
+      final matched = findForPattern(abi);
+      if (matched != null) return matched;
     }
 
     const fallbackOrder = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'];
     for (final pattern in fallbackOrder) {
-      final url = findForPattern(pattern);
-      if (url != null) return url;
+      final matched = findForPattern(pattern);
+      if (matched != null) return matched;
     }
 
     for (final asset in assets) {
@@ -347,7 +427,9 @@ class UpdateService {
         final name = asset['name'] as String? ?? '';
         if (!_isApkAsset(name)) continue;
         final url = asset['browser_download_url'] as String?;
-        if (url != null) return url;
+        if (url != null) {
+          return (apkUrl: url, sha256Url: findSha256ForApkName(name));
+        }
       }
     }
     return null;
@@ -479,6 +561,7 @@ class UpdateService {
     required String? downloadUrl,
     required String? latestVersion,
     required Function(double?) onProgress,
+    String? sha256Url,
   }) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
       if (context.mounted) {
@@ -503,6 +586,7 @@ class UpdateService {
       await downloadAndInstallApk(
         url: downloadUrl,
         version: latestVersion ?? 'latest',
+        sha256Url: sha256Url ?? updateState.value.sha256Url,
         onProgress: (progress) {
           if (context.mounted) {
             onProgress(progress);

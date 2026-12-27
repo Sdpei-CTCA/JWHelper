@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:html/parser.dart' as html_parser;
+import 'package:JWHelper/core/constants/campus_config.dart';
 import 'package:JWHelper/features/notice/data/notice_source.dart';
 import 'package:JWHelper/features/notice/domain/school_calendar_item.dart';
 
@@ -12,7 +13,7 @@ import 'package:JWHelper/features/notice/domain/school_calendar_item.dart';
 class SchoolCalendarParser {
   SchoolCalendarParser._();
 
-  static const String origin = 'https://pubfilestor.sdpei.edu.cn';
+  static String get origin => CampusConfig.pubfilestorBaseUrl;
   static const String queryPagePath = '/MergePortal/html/query.html';
   static const String listPath = '/MergePortal/query/getSchoolCalendarList';
   static const String successCode = '0x000000';

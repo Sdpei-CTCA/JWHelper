@@ -36,7 +36,7 @@ class AttendanceCredentialStore {
   }
 
   static Future<String> readPassword() async {
-    final value = await AppSecurity.secureStorage.read(key: _securePasswordKey);
+    final value = await AppSecurity.readSecure(key: _securePasswordKey);
     return value ?? '';
   }
 
@@ -75,7 +75,7 @@ class AttendanceCredentialStore {
     await prefs.setString(usernameKey, username);
     // 换了凭据就要重新校验，先作废标记。
     await prefs.remove(_verifiedKey);
-    await AppSecurity.secureStorage.write(key: _securePasswordKey, value: password);
+    await AppSecurity.writeSecure(key: _securePasswordKey, value: password);
   }
 
   static Future<void> clearCredentials() async {
@@ -83,7 +83,7 @@ class AttendanceCredentialStore {
     await Future.wait([
       prefs.remove(usernameKey),
       prefs.remove(_verifiedKey),
-      AppSecurity.secureStorage.delete(key: _securePasswordKey),
+      AppSecurity.deleteSecure(key: _securePasswordKey),
       clearTokens(),
     ]);
   }
@@ -106,22 +106,22 @@ class AttendanceCredentialStore {
 
   static Future<void> saveTokens(AttendanceSsoTokens tokens) async {
     await Future.wait([
-      AppSecurity.secureStorage.write(key: _userTokenKey, value: tokens.userToken),
-      AppSecurity.secureStorage.write(key: _ctTicketKey, value: tokens.ctTicket),
-      AppSecurity.secureStorage.write(key: _appCtTicketKey, value: tokens.appCtTicket),
+      AppSecurity.writeSecure(key: _userTokenKey, value: tokens.userToken),
+      AppSecurity.writeSecure(key: _ctTicketKey, value: tokens.ctTicket),
+      AppSecurity.writeSecure(key: _appCtTicketKey, value: tokens.appCtTicket),
     ]);
   }
 
   static Future<void> clearTokens() async {
     await Future.wait([
-      AppSecurity.secureStorage.delete(key: _userTokenKey),
-      AppSecurity.secureStorage.delete(key: _ctTicketKey),
-      AppSecurity.secureStorage.delete(key: _appCtTicketKey),
+      AppSecurity.deleteSecure(key: _userTokenKey),
+      AppSecurity.deleteSecure(key: _ctTicketKey),
+      AppSecurity.deleteSecure(key: _appCtTicketKey),
     ]);
   }
 
   static Future<String> _readSecure(String key) async {
-    final value = await AppSecurity.secureStorage.read(key: key);
+    final value = await AppSecurity.readSecure(key: key);
     return value ?? '';
   }
 
@@ -146,7 +146,7 @@ class AttendanceCredentialStore {
       // 已有加密值时不覆盖（加密存储才是权威来源）。
       final existing = await _readSecure(entry.key);
       if (existing.isEmpty) {
-        await AppSecurity.secureStorage.write(key: entry.key, value: entry.value);
+        await AppSecurity.writeSecure(key: entry.key, value: entry.value);
       }
       await prefs.remove(entry.key);
     }

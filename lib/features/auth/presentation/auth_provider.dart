@@ -184,12 +184,12 @@ class AuthProvider with ChangeNotifier {
           prefs.setBool('auto_login', _autoLogin),
           if (_rememberPassword) ...[
             prefs.setString('username', username),
-            AppSecurity.secureStorage.write(key: _securePasswordKey, value: password),
+            AppSecurity.writeSecure(key: _securePasswordKey, value: password),
             prefs.remove('password'),
           ] else ...[
             prefs.remove('username'),
             prefs.remove('password'),
-            AppSecurity.secureStorage.delete(key: _securePasswordKey),
+            AppSecurity.deleteSecure(key: _securePasswordKey),
           ],
         ]);
         _savedUsername = _rememberPassword ? username : "";
@@ -245,7 +245,7 @@ class AuthProvider with ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('auto_login', false);
     await prefs.remove('password');
-    await AppSecurity.secureStorage.delete(key: _securePasswordKey);
+    await AppSecurity.deleteSecure(key: _securePasswordKey);
 
     _prefsLoaded = true;
     notifyListeners();
@@ -289,14 +289,14 @@ class AuthProvider with ChangeNotifier {
   }
 
   Future<String> _loadSavedPassword(SharedPreferences prefs) async {
-    final secureValue = await AppSecurity.secureStorage.read(key: _securePasswordKey);
+    final secureValue = await AppSecurity.readSecure(key: _securePasswordKey);
     if (secureValue != null && secureValue.isNotEmpty) {
       return secureValue;
     }
 
     final legacyPassword = prefs.getString('password') ?? "";
     if (legacyPassword.isNotEmpty) {
-      await AppSecurity.secureStorage.write(
+      await AppSecurity.writeSecure(
           key: _securePasswordKey, value: legacyPassword);
       await prefs.remove('password');
       return legacyPassword;

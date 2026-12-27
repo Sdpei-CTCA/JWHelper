@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -153,6 +154,44 @@ void main() {
         AppSecurity.isTrustedSdpeiOrigin(Uri.parse('https://sso.demo.edu.cn')),
         isTrue,
       );
+    });
+
+    test('writeSecure 遇到 iOS Keychain -25299 重复条目时自动清理旧项并重试成功',
+        () async {
+      final primary = _FakeSecureStorage(throwDuplicateOnFirstWrite: true);
+      final legacy = _FakeSecureStorage(initial: {'k_pwd': 'old_pwd'});
+
+      await AppSecurity.writeSecure(
+        key: 'k_pwd',
+        value: 'new_pwd',
+        storage: primary,
+        legacyStorage: legacy,
+      );
+
+      expect(primary.data['k_pwd'], 'new_pwd');
+      expect(legacy.data.containsKey('k_pwd'), isFalse);
+    });
+
+    test('readSecure 可将旧版 Keychain 条目自动迁移到新版强化存储', () async {
+      final primary = _FakeSecureStorage();
+      final legacy = _FakeSecureStorage(initial: {'k_pwd': 'legacy_secret'});
+
+      final value = await AppSecurity.readSecure(
+        key: 'k_pwd',
+        storage: primary,
+        legacyStorage: legacy,
+      );
+
+      expect(value, 'legacy_secret');
+      expect(primary.data['k_pwd'], 'legacy_secret');
+      expect(legacy.data.containsKey('k_pwd'), isFalse);
+
+      await AppSecurity.deleteSecure(
+        key: 'k_pwd',
+        storage: primary,
+        legacyStorage: legacy,
+      );
+      expect(primary.data.containsKey('k_pwd'), isFalse);
     });
   });
 
@@ -326,6 +365,67 @@ void main() {
       expect(find.text('受保护的主页'), findsOneWidget);
     });
   });
+}
+
+class _FakeSecureStorage extends FlutterSecureStorage {
+  _FakeSecureStorage({
+    Map<String, String>? initial,
+    this.throwDuplicateOnFirstWrite = false,
+  }) : data = Map<String, String>.from(initial ?? const {});
+
+  final Map<String, String> data;
+  bool throwDuplicateOnFirstWrite;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async =>
+      data[key];
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (throwDuplicateOnFirstWrite) {
+      throwDuplicateOnFirstWrite = false;
+      throw PlatformException(
+        code: 'Unexpected security result code',
+        message: 'Code: -25299, Message: The specified item already exists in the keychain.',
+        details: -25299,
+      );
+    }
+    if (value == null) {
+      data.remove(key);
+    } else {
+      data[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    data.remove(key);
+  }
 }
 
 class _MemoryAssetBundle extends CachingAssetBundle {
